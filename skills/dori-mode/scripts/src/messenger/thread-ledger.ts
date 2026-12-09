@@ -57,8 +57,8 @@ export class ThreadLedger {
   }
 
   /**
-   * Drops the thread only if this fresh read still shows the entry the caller polled, so a send or reply saved before
-   * it keeps the thread. A writer landing between this read and the rename can still be lost (#12).
+   * Drops the thread only if a fresh read finds it with the same seenTs the caller polled; an entry whose seenTs moved
+   * meanwhile is kept. A writer landing between this read and the rename can still be lost (#12).
    */
   async forget(seen: LedgerThread): Promise<boolean> {
     const threads = await this.read();
