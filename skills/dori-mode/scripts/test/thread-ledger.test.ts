@@ -41,6 +41,17 @@ test("a socket reply heard while the poll marks the thread seen keeps both chang
   expect(await ledger.list()).toEqual([{ channel: "C1", rootTs: "100.1", seenTs: "100.3", heard: ["100.5"] }]);
 });
 
+test("a walk over a thread forgotten meanwhile keeps the replies it had heard out and does not write it back", async () => {
+  const ledger = new ThreadLedger(file());
+  await ledger.record("C1", "100.1", "100.1");
+  await ledger.hear("C1", "100.1", "100.5");
+  const [polled] = await ledger.list();
+  if (!polled) throw new Error("no thread listed");
+  expect(await ledger.forget(polled)).toBe(true);
+  expect(await ledger.walk(polled, "100.5", ["100.3", "100.5"])).toEqual(["100.3"]);
+  expect(await ledger.list()).toEqual([]);
+});
+
 test("the watch polls a thread the lead posted in after it started, and delivers the reply once", async () => {
   const replies: Record<string, { ts: string; user: string; text: string }[]> = {};
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {

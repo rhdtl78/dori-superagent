@@ -163,6 +163,16 @@ export const pollSlackInbound = async (
   )) as {
     threads?: readonly ThreadView[];
   };
+  const walks: { readonly t: LedgerThread; readonly messages: readonly Msg[] }[] = [];
+  for (const t of await ledger.list()) walks.push({ t, messages: await threadReplies(slack, ledger, t, opts.warn) });
+  const counts = (await userTokenOnly(slack, "client.counts", {}, "the unread counts", opts.warn)) as {
+    channels?: readonly Counted[];
+    ims?: readonly Counted[];
+    mpims?: readonly Counted[];
+  };
+
+  // Every Slack request is above and nothing is marked seen until all have answered: a poll that fails part way
+  // leaves the ledger as it was, so neither the next poll nor Socket Mode skips a reply this one never printed.
   for (const t of view.threads ?? []) {
     const channel = t.root_msg?.channel;
     if (!channel) continue;
@@ -181,10 +191,10 @@ export const pollSlackInbound = async (
     }
   }
 
-  for (const t of await ledger.list()) {
+  for (const { t, messages } of walks) {
     let newest = t.seenTs;
     const replies: (Msg & { readonly ts: string })[] = [];
-    for (const m of await threadReplies(slack, ledger, t, opts.warn)) {
+    for (const m of messages) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
       if (fromOthers(m)) replies.push({ ...m, ts: m.ts });
@@ -209,11 +219,6 @@ export const pollSlackInbound = async (
       });
   }
 
-  const counts = (await userTokenOnly(slack, "client.counts", {}, "the unread counts", opts.warn)) as {
-    channels?: readonly Counted[];
-    ims?: readonly Counted[];
-    mpims?: readonly Counted[];
-  };
   for (const c of [
     ...(counts.ims ?? []),
     ...(counts.mpims ?? []),

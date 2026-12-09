@@ -91,15 +91,15 @@ export class ThreadLedger {
 
   /**
    * The poll's walk of one thread, settled against a fresh read in one step: returns the `replies` neither heard by
-   * Socket Mode nor walked meanwhile, and moves seenTs to `newest`. A socket reply heard after this is `already`.
+   * Socket Mode nor walked meanwhile, and moves seenTs to `newest`. A socket reply heard after this is `already`. A
+   * thread forgotten meanwhile is judged by the entry the poll read and is not written back.
    */
   async walk(t: LedgerThread, newest: string, replies: readonly string[]): Promise<string[]> {
     const threads = this.read();
     const k = this.key(t.channel, t.rootTs);
-    const now = threads.get(k);
-    if (!now) return [...replies];
+    const now = threads.get(k) ?? t;
     const fresh = replies.filter((ts) => tsAfter(ts, now.seenTs) && !now.heard?.includes(ts));
-    if (tsAfter(newest, now.seenTs)) {
+    if (threads.has(k) && tsAfter(newest, now.seenTs)) {
       threads.set(k, withSeen(now, newest));
       this.save(threads);
     }

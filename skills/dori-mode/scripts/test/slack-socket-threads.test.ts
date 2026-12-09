@@ -42,7 +42,7 @@ const mention = (ts: string, fields: object = {}) => ({
 });
 
 /** One inbound process: a real ledger and announcer, Slack answering `replies` for C1/ROOT and taking reactions. */
-const inbound = (replies: readonly object[] = [], slackAnswers: Promise<void> = Promise.resolve()) => {
+const inbound = (replies: readonly object[] = [], slackAnswers: Promise<void> = Promise.resolve(), refused = "") => {
   const lines: string[] = [];
   const reacted: string[] = [];
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
@@ -56,6 +56,7 @@ const inbound = (replies: readonly object[] = [], slackAnswers: Promise<void> = 
     if (method !== "conversations.replies") return answer({ ok: false, error: "not_allowed_token_type" });
     await slackAnswers;
     const p = Object.fromEntries(new URLSearchParams(String(req.body ?? "")));
+    if (p["channel"] === refused) return answer({ ok: false, error: "invalid_auth" });
     const all = p["channel"] === "C1" && p["ts"] === ROOT ? replies : [];
     return answer({ ok: true, messages: all.filter((m) => Number((m as { ts: string }).ts) > Number(p["oldest"])) });
   };
@@ -155,6 +156,16 @@ test("a reply the socket hears while the poll waits on Slack is left out of that
   await w.socket([envelope("e1", reply("300.5"))]);
   release();
   expect(await polled).toEqual([]);
+  expect(w.lines).toEqual([`INBOUND own-thread C1 ${ROOT} 300.5 ${OWNER} "go"`]);
+});
+
+test("a poll that fails on a later thread marks nothing seen, so the socket still prints the earlier thread's reply", async () => {
+  const w = inbound([reply("300.5")], Promise.resolve(), "C9");
+  await w.ledger.record("C1", ROOT, ROOT);
+  await w.ledger.record("C9", "900.1", "900.1");
+  expect(await w.poll().catch((e: Error) => e.message)).toContain("invalid_auth");
+  expect(w.lines).toEqual([]);
+  await w.socket([envelope("e1", reply("300.5"))]);
   expect(w.lines).toEqual([`INBOUND own-thread C1 ${ROOT} 300.5 ${OWNER} "go"`]);
 });
 
