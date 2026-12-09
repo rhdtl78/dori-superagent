@@ -3,6 +3,7 @@ import { type Command, die, envSlackToken, every, slackAuth } from "./cli-contex
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
+import { AskStore, answerSlackAsk } from "./messenger/slack-ask.ts";
 import { type SlackIdentity, slackIdentity } from "./messenger/slack-identity.ts";
 import { announceSlackInbound, type Inbound, pollSlackInbound } from "./messenger/slack-inbound.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
@@ -21,6 +22,16 @@ export const messengerErrors = [MessengerError, UnsafeMessageError, Transcriptio
 
 const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)";
 
+/** The Slack client; given a state dir, its posts are recorded in the thread ledger, so replies there reach inbound. */
+export const slackClient = (ledgerDir?: string): Slack =>
+  new Slack(
+    fetchHttp,
+    realClock,
+    slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN)),
+    undefined,
+    ledgerDir === undefined ? undefined : new ThreadLedger(`${ledgerDir}/slack-threads.json`),
+  );
+
 const send: Command = async ({ key, need, opt, values, config }) => {
   const platform = key ?? die("send needs slack, telegram or discord");
   const to = need("to");
@@ -32,13 +43,7 @@ const send: Command = async ({ key, need, opt, values, config }) => {
   if (platform === "slack") {
     const ts = present("edit");
     const threadTs = present("thread");
-    const slack = new Slack(
-      fetchHttp,
-      realClock,
-      slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN)),
-      undefined,
-      new ThreadLedger(`${config.stateDir}/slack-threads.json`),
-    );
+    const slack = slackClient(config.stateDir);
     if (ts !== undefined) await slack.edit(to, ts, text);
     else console.log(`SENT ${(await slack.post(to, text, threadTs)).ts}`);
   } else if (platform === "telegram") {
@@ -146,6 +151,7 @@ const slackSocket = (
   stateDir: string,
   self: SlackIdentity,
   announce: (batch: readonly Inbound[]) => Promise<void>,
+  interact: (payload: unknown) => Promise<void>,
   warn: (message: string) => void,
 ): Promise<void> => {
   let appToken: string;
@@ -173,6 +179,7 @@ const slackSocket = (
     },
     ready: () => console.log("INBOUND_READY slack socket"),
     emit: (i) => void announce([i]),
+    interact,
     warn,
   });
 };
@@ -182,9 +189,8 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   if (values["socket"] && key !== "slack") die("--socket is for slack only");
   if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
   if (key !== "slack") die("inbound supports slack or telegram");
-  const auth = slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN));
   const ledger = new ThreadLedger(`${config.stateDir}/slack-threads.json`);
-  const slack = new Slack(fetchHttp, realClock, auth, undefined, ledger);
+  const slack = slackClient(config.stateDir);
   const told = new Set<string>();
   const warn = (message: string) => {
     if (!told.has(message)) console.log(`WARN ${message}`.slice(0, 300));
@@ -201,7 +207,15 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
       "DORI_SLACK_OWNER_ID is this token's own user, skipped as the Dori's own: no line, no eyes; use another account",
     );
   const announce = announceSlackInbound(slack, ownerId, (line) => console.log(line), warn);
-  const socket = values["socket"] ? slackSocket(config.stateDir, self, announce, warn) : undefined;
+  const interact = answerSlackAsk({
+    slack,
+    store: new AskStore(config.stateDir),
+    ownerId,
+    clock: realClock,
+    print: (line) => console.log(line),
+    note: (message) => console.error(message),
+  });
+  const socket = values["socket"] ? slackSocket(config.stateDir, self, announce, interact, warn) : undefined;
   console.log("INBOUND_READY slack");
   // Reactions are not awaited, so none delays the next poll; the process still lives until they land.
   const poll = every(minutes, async () => void announce(await pollSlackInbound(slack, ledger, { ...self, warn })));

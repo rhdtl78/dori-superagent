@@ -1,0 +1,96 @@
+/** dori ask: a question with Slack controls; `dori inbound slack --socket` hears the answer. */
+import { type Command, die } from "./cli-context.ts";
+import { slackClient } from "./cli-messenger.ts";
+import {
+  ASK_KINDS,
+  type AskKind,
+  type AskSpec,
+  askMessage,
+  askPlaceholder,
+  askProblem,
+  isAskId,
+  settledMessage,
+} from "./messenger/slack-ask-blocks.ts";
+import { AskStore, waitForOutcome } from "./messenger/slack-ask.ts";
+import { ThreadLedger } from "./messenger/thread-ledger.ts";
+import { iso, realClock } from "./run.ts";
+
+const isKind = (kind: string): kind is AskKind => (ASK_KINDS as readonly string[]).includes(kind);
+
+/** Settles the ask as cancelled; run again after a failed chat.update, it repeats only the update. */
+const cancel: Command = async ({ positionals, config }) => {
+  const id = positionals[1] ?? die("ask cancel needs the ask id");
+  if (!isAskId(id)) die(`not an ask id: ${id}`);
+  const store = new AskStore(config.stateDir);
+  const ask = store.read(id) ?? die(`no stored question ${id}`);
+  const posted = ask.posted ?? die(`ask ${id} is still being posted; cancel it once ASKED is printed`);
+  const slack = slackClient();
+  if (!store.outcome(id)) store.settle(id, { cancelled: true, at: iso(realClock) });
+  const outcome = store.outcome(id) ?? die(`ask ${id} has no outcome after cancelling`);
+  if (!("cancelled" in outcome)) die(`${id} is already answered`);
+  await slack.call("chat.update", { ...posted, ...settledMessage(ask, outcome) });
+  console.log(`CANCELLED ${id}`);
+};
+
+const ask: Command = async (cli) => {
+  const { key, need, opt, strings, values, config } = cli;
+  if (key === "cancel") return await cancel(cli);
+  if (key !== "slack") die("ask needs slack or cancel");
+  const kind = need("kind");
+  if (!isKind(kind)) die(`--kind must be one of ${ASK_KINDS.join(", ")}`);
+  const spec: AskSpec = {
+    id: opt("id") || `ask-${realClock.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    kind: kind as AskKind,
+    question: need("question"),
+    options: strings("option").map((o) => o.trim()),
+    allowOther: values["allow-other"] === true,
+  };
+  const timeout = opt("timeout");
+  const timeoutS = timeout === undefined ? undefined : Number(timeout);
+  if (timeoutS !== undefined && !(timeoutS > 0)) die("--timeout must be a number of seconds above 0");
+  if (timeoutS !== undefined && values["wait"] !== true) die("--timeout is for --wait");
+  const problem = askProblem(spec);
+  if (problem) die(problem);
+  const channel = need("to");
+  const threadTs = values["thread"] === undefined ? undefined : opt("thread") || die("--thread is empty: leave it out");
+  const slack = slackClient();
+  const store = new AskStore(config.stateDir);
+  if (!store.reserve({ ...spec, threadTs, askedAt: iso(realClock) }))
+    die(`ask ${spec.id} already exists; pick another --id`);
+  // The question goes out without controls; they are added once its place is on disk, so no click can come first.
+  let reply: Record<string, unknown>;
+  try {
+    reply = await slack.call("chat.postMessage", {
+      channel,
+      ...askPlaceholder(spec),
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+    });
+  } catch (e) {
+    store.release(spec.id);
+    throw e;
+  }
+  const posted = { channel: String(reply["channel"] ?? channel), ts: String(reply["ts"]) };
+  store.markPosted(spec.id, posted);
+  await new ThreadLedger(`${config.stateDir}/slack-threads.json`)
+    .record(posted.channel, threadTs ?? posted.ts, posted.ts)
+    .catch((e: unknown) => console.error(`dori ask: thread ledger: ${e instanceof Error ? e.message : String(e)}`));
+  await slack
+    .call("chat.update", { ...posted, ...askMessage(spec) })
+    .catch((e: unknown) =>
+      die(
+        `ask ${spec.id} was posted without its controls (${e instanceof Error ? e.message : String(e)}); dori ask cancel ${spec.id}`,
+      ),
+    );
+  // A cancel that settled while the controls were on their way may have updated the message first; read the outcome
+  // only now, so either that cancel's own update comes after ours or this one restores its settled message.
+  const early = store.outcome(spec.id);
+  if (early) await slack.call("chat.update", { ...posted, ...settledMessage(spec, early) });
+  console.log(`ASKED ${spec.id} ${posted.ts}`);
+  if (values["wait"] !== true) return;
+  const outcome = await waitForOutcome(store, spec.id, realClock, timeoutS === undefined ? undefined : timeoutS * 1000);
+  if (!outcome) die(`TIMEOUT ${spec.id}`, 2);
+  else if ("cancelled" in outcome) die(`CANCELLED ${spec.id}`, 3);
+  else console.log(JSON.stringify(outcome.answer));
+};
+
+export const askCommands: Readonly<Record<string, Command>> = { ask };
