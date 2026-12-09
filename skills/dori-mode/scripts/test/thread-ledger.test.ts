@@ -1,0 +1,59 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { join } from "node:path";
+
+import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
+import { Slack } from "../src/messenger/slack.ts";
+import { pollSlackInbound } from "../src/messenger/slack-inbound.ts";
+import { ThreadLedger } from "../src/messenger/thread-ledger.ts";
+import { fakeClock, withState } from "./fakes.ts";
+
+// #3: the inbound watch lives for days while each `dori send` records threads from its own process.
+let state: ReturnType<typeof withState>;
+beforeEach(() => {
+  state = withState();
+});
+afterEach(() => state.done());
+
+const file = (): string => join(state.dir, "slack-threads.json");
+
+test("a thread another process records after the first read is listed", async () => {
+  const watch = new ThreadLedger(file());
+  expect(await watch.list()).toEqual([]);
+  await new ThreadLedger(file()).record("C1", "100.1", "100.2");
+  expect(await watch.list()).toEqual([{ channel: "C1", rootTs: "100.1", seenTs: "100.2" }]);
+});
+
+test("a markSeen from a process that read early keeps the threads others recorded since", async () => {
+  const watch = new ThreadLedger(file());
+  await watch.record("C1", "100.1", "100.1");
+  await new ThreadLedger(file()).record("C2", "200.1", "200.1");
+  await watch.markSeen("C1", "100.1", "100.5");
+  expect(await new ThreadLedger(file()).list()).toEqual([
+    { channel: "C1", rootTs: "100.1", seenTs: "100.5" },
+    { channel: "C2", rootTs: "200.1", seenTs: "200.1" },
+  ]);
+});
+
+test("the watch polls a thread the lead posted in after it started, and delivers the reply once", async () => {
+  const replies: Record<string, { ts: string; user: string; text: string }[]> = {};
+  const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
+    const method = req.url.split("/").pop() ?? "";
+    const p = Object.fromEntries(new URLSearchParams(String(req.body ?? "")));
+    const reply = (value: object) => ({ status: 200, headers: {}, body: JSON.stringify(value) });
+    if (method !== "conversations.replies") return reply({ ok: false, error: "not_allowed_token_type" });
+    const all = replies[`${p["channel"]}:${p["ts"]}`] ?? [];
+    return reply({ ok: true, messages: all.filter((m) => Number(m.ts) > Number(p["oldest"] ?? 0)) });
+  };
+  const watchLedger = new ThreadLedger(file());
+  const watch = new Slack(http, fakeClock(0), { token: "xoxb-t" }, "https://slack.test/api", watchLedger);
+  const self = { selfUserId: "U_DORI", selfBotId: "B_DORI" };
+  expect(await pollSlackInbound(watch, watchLedger, self)).toEqual([]);
+
+  await new ThreadLedger(file()).record("C1", "300.1", "300.2");
+  replies["C1:300.1"] = [{ ts: "300.3", user: "U_OWNER", text: "go ahead" }];
+
+  expect(await pollSlackInbound(watch, watchLedger, self)).toEqual([
+    { source: "own-thread", channel: "C1", ts: "300.3", threadTs: "300.1", user: "U_OWNER", text: "go ahead" },
+  ]);
+  expect(await pollSlackInbound(watch, watchLedger, self)).toEqual([]);
+});

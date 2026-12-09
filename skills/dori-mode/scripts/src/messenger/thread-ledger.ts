@@ -5,50 +5,51 @@ export const tsAfter = (a: string, b: string): boolean => Number(a) > Number(b);
 
 export type LedgerThread = { readonly channel: string; readonly rootTs: string; readonly seenTs: string };
 
+/**
+ * The threads the Dori posted in, in one file shared by every process: the inbound watch runs for days while each
+ * `dori send` records from its own process (#3). So every call reads the file again and a change writes back what it
+ * just read, never a copy held since the process started.
+ */
 export class ThreadLedger {
-  private threads = new Map<string, LedgerThread>();
-  private loaded = false;
-
   constructor(private readonly file: string) {}
 
   private key(channel: string, rootTs: string): string {
     return `${channel}:${rootTs}`;
   }
 
-  async load(): Promise<void> {
-    if (this.loaded) return;
+  private async read(): Promise<Map<string, LedgerThread>> {
+    const threads = new Map<string, LedgerThread>();
     const f = Bun.file(this.file);
     if (await f.exists())
-      for (const t of (await f.json()) as LedgerThread[]) this.threads.set(this.key(t.channel, t.rootTs), t);
-    this.loaded = true;
+      for (const t of (await f.json()) as LedgerThread[]) threads.set(this.key(t.channel, t.rootTs), t);
+    return threads;
   }
 
-  private async save(): Promise<void> {
+  private async save(threads: ReadonlyMap<string, LedgerThread>): Promise<void> {
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
-    await Bun.write(tmp, JSON.stringify([...this.threads.values()], null, 1));
+    await Bun.write(tmp, JSON.stringify([...threads.values()], null, 1));
     renameSync(tmp, this.file);
   }
 
   async record(channel: string, rootTs: string, postedTs: string): Promise<void> {
-    await this.load();
+    const threads = await this.read();
     const k = this.key(channel, rootTs);
-    const prev = this.threads.get(k);
+    const prev = threads.get(k);
     const seenTs = prev && tsAfter(prev.seenTs, postedTs) ? prev.seenTs : postedTs;
-    this.threads.set(k, { channel, rootTs, seenTs });
-    await this.save();
+    threads.set(k, { channel, rootTs, seenTs });
+    await this.save(threads);
   }
 
   async markSeen(channel: string, rootTs: string, ts: string): Promise<void> {
-    await this.load();
-    const prev = this.threads.get(this.key(channel, rootTs));
+    const threads = await this.read();
+    const prev = threads.get(this.key(channel, rootTs));
     if (!prev || !tsAfter(ts, prev.seenTs)) return;
-    this.threads.set(this.key(channel, rootTs), { ...prev, seenTs: ts });
-    await this.save();
+    threads.set(this.key(channel, rootTs), { ...prev, seenTs: ts });
+    await this.save(threads);
   }
 
   async list(): Promise<LedgerThread[]> {
-    await this.load();
-    return [...this.threads.values()];
+    return [...(await this.read()).values()];
   }
 }
