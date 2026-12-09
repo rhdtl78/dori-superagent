@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 
 // Preloaded into a CLI process by inbound-eyes-cli.test.ts: a bot token's Slack. Every Web API call is appended to
 // $DORI_TEST_FETCH_LOG; a watched thread holds the owner, a guest and an app posting under the owner's ID; Socket Mode
@@ -6,7 +6,8 @@ import { appendFileSync } from "node:fs";
 // reactions.add answer that error; $DORI_TEST_REACTIONS_429 makes the first one a 429 with a 30 s Retry-After.
 // "STUB_POLL <n>" goes to stderr from the second poll on. $DORI_TEST_SOCKET_CLICKS, a JSON array of block_actions
 // payloads, is pushed as interactive envelopes after the DM; chat.postMessage answers ts 500.1 in the asked channel.
-// $DORI_TEST_UPDATE_ERROR makes chat.update answer that error.
+// $DORI_TEST_UPDATE_ERROR makes chat.update answer that error. $DORI_TEST_CANCEL_DURING_UPDATE names an outcome file the
+// first chat.update writes as cancelled before it answers: a cancel that lands while the controls are on their way.
 const log = process.env["DORI_TEST_FETCH_LOG"] ?? "";
 const refusal = process.env["DORI_TEST_REACTIONS_ERROR"];
 let limited = process.env["DORI_TEST_REACTIONS_429"] !== undefined;
@@ -63,6 +64,9 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     });
   }
   if (method === "chat.postMessage") return answer({ ok: true, channel: body.channel, ts: "500.1" });
+  const cancelFile = process.env["DORI_TEST_CANCEL_DURING_UPDATE"];
+  if (method === "chat.update" && cancelFile && !existsSync(cancelFile))
+    writeFileSync(cancelFile, JSON.stringify({ cancelled: true, at: "2026-12-09T08:00:00.000Z" }));
   const updateError = process.env["DORI_TEST_UPDATE_ERROR"];
   if (method === "chat.update" && updateError) return answer({ ok: false, error: updateError });
   if (method === "chat.update" || method === "chat.postEphemeral") return answer({ ok: true });

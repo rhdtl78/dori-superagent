@@ -142,6 +142,13 @@ test("ask cancel ends a waiting ask with exit 3 and shows the question cancelled
   expect(calls("chat.update").map((u) => u["text"])).toEqual(["Deploy now?", "Deploy now? (cancelled)"]);
 });
 
+test("a cancel that lands while the controls are on their way still leaves the message cancelled", async () => {
+  const ask = dori([...ASK, "--wait"], { DORI_TEST_CANCEL_DURING_UPDATE: join(state.dir, "asks/d1.outcome.json") });
+  expect(await ask.exited).toBe(3);
+  expect(calls("chat.update").map((u) => u["text"])).toEqual(["Deploy now?", "Deploy now? (cancelled)"]);
+  expect(JSON.stringify(calls("chat.update").at(-1)?.["blocks"])).not.toContain("dori_ask:d1:approve");
+});
+
 test("missing credentials reserve nothing, and a broken thread ledger never costs a posted ask its record", async () => {
   const noToken = dori(ASK, { DORI_SLACK_TOKEN: "" });
   expect(await noToken.exited).toBe(1);

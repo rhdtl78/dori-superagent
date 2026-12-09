@@ -81,6 +81,10 @@ const ask: Command = async (cli) => {
         `ask ${spec.id} was posted without its controls (${e instanceof Error ? e.message : String(e)}); dori ask cancel ${spec.id}`,
       ),
     );
+  // A cancel that settled while the controls were on their way may have updated the message first; read the outcome
+  // only now, so either that cancel's own update comes after ours or this one restores its settled message.
+  const early = store.outcome(spec.id);
+  if (early) await slack.call("chat.update", { ...posted, ...settledMessage(spec, early) });
   console.log(`ASKED ${spec.id} ${posted.ts}`);
   if (values["wait"] !== true) return;
   const outcome = await waitForOutcome(store, spec.id, realClock, timeoutS === undefined ? undefined : timeoutS * 1000);
