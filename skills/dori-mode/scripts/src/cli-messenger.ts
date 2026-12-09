@@ -146,9 +146,9 @@ const telegramInbound = async (stateDir: string, minutes: number): Promise<void>
   );
 };
 
-/** Socket Mode beside the poll (#1): the DMs and @mentions a bot token's poll cannot read. */
+/** Socket Mode beside the poll (#1): DMs and @mentions a bot token's poll cannot read, and own-thread replies at once. */
 const slackSocket = (
-  stateDir: string,
+  ledger: ThreadLedger,
   self: SlackIdentity,
   announce: (batch: readonly Inbound[]) => Promise<void>,
   interact: (payload: unknown) => Promise<void>,
@@ -161,7 +161,6 @@ const slackSocket = (
     return die(e instanceof Error ? e.message : String(e));
   }
   const app = new Slack(fetchHttp, realClock, { token: appToken });
-  const ledgerFile = `${stateDir}/slack-threads.json`;
   return runSlackSocket(self, {
     open: async () => String((await app.call("apps.connections.open", {}))["url"]),
     connect: (url, on) => {
@@ -171,7 +170,7 @@ const slackSocket = (
       ws.addEventListener("error", () => ws.close());
       return { send: (data) => ws.send(data), close: () => ws.close() };
     },
-    ownThreads: async () => new Set((await new ThreadLedger(ledgerFile).list()).map((t) => `${t.channel}:${t.rootTs}`)),
+    hear: (channel, rootTs, ts) => ledger.hear(channel, rootTs, ts),
     sleep: (ms) => Bun.sleep(ms),
     after: (ms, callback) => {
       const timer = setTimeout(callback, ms);
@@ -215,7 +214,7 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
     print: (line) => console.log(line),
     note: (message) => console.error(message),
   });
-  const socket = values["socket"] ? slackSocket(config.stateDir, self, announce, interact, warn) : undefined;
+  const socket = values["socket"] ? slackSocket(ledger, self, announce, interact, warn) : undefined;
   console.log("INBOUND_READY slack");
   // Reactions are not awaited, so none delays the next poll; the process still lives until they land.
   const poll = every(minutes, async () => void announce(await pollSlackInbound(slack, ledger, { ...self, warn })));

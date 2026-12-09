@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 
+import { Slack } from "../src/messenger/slack.ts";
+import { announceSlackInbound } from "../src/messenger/slack-inbound.ts";
 import { IDLE_MS, runSlackSocket, type SocketDeps } from "../src/messenger/slack-socket.ts";
+import { fakeClock } from "./fakes.ts";
 
 // #1: the Socket Mode loop acks on arrival, prints each event once, reconnects with backoff and leaves no timer behind.
 const SELF = { selfUserId: "U_DORI", selfBotId: "B_DORI" };
@@ -24,7 +27,7 @@ const mention = (envelopeId: string, eventId: string) =>
 type Script = { readonly frames: readonly string[]; readonly close?: boolean; readonly closeBeforeReturn?: boolean };
 
 /** Connection n plays scripts[n] once connect has returned, as a WebSocket does; one open too many aborts the run. */
-const world = (scripts: Script[], ownThreads: SocketDeps["ownThreads"] = async () => new Set<string>()) => {
+const world = (scripts: Script[], hear: SocketDeps["hear"] = async () => "untracked") => {
   const abort = new AbortController();
   const log: string[] = [];
   const waiters: Array<{ entry: string; done: () => void }> = [];
@@ -54,7 +57,7 @@ const world = (scripts: Script[], ownThreads: SocketDeps["ownThreads"] = async (
       });
       return { send: (data) => note(`ack:${JSON.parse(data).envelope_id}`), close: () => note(`close:${url}`) };
     },
-    ownThreads,
+    hear,
     sleep: async (ms) => note(`sleep:${ms}`),
     after: (ms, callback) => {
       expect(ms).toBe(IDLE_MS);
@@ -95,16 +98,16 @@ test("acks come first, a disconnect reconnects, a hello resets the backoff and r
   expect(w.live.size).toBe(0);
 });
 
-test("a frame still being handled never holds back the next frame's ack; own-thread replies stay with the poll", async () => {
+test("a frame still being handled never holds back the next frame's ack; a reply in a ledger thread is own-thread", async () => {
   let release = () => {};
   const gate = new Promise<void>((done) => {
     release = done;
   });
   const w = world(
     [{ frames: [dm("e1", "Ev1", { ts: "101.1", thread_ts: "50.1" }), dm("e2", "Ev2")], close: true }],
-    async () => {
+    async (channel, rootTs) => {
       await gate;
-      return new Set(["D1:50.1"]);
+      return channel === "D1" && rootTs === "50.1" ? "heard" : "untracked";
     },
   );
   const run = runSlackSocket(SELF, w.deps, w.abort.signal);
@@ -114,7 +117,15 @@ test("a frame still being handled never holds back the next frame's ack; own-thr
   release();
   await run;
   // An acked event is still printed after the close: Slack will not send it again.
-  expect(w.log).toEqual(["ack:e1", "ack:e2", "close:0", "emit:dm:100.1", "sleep:1000", NO_MORE]);
+  expect(w.log).toEqual([
+    "ack:e1",
+    "ack:e2",
+    "close:0",
+    "emit:own-thread:101.1",
+    "emit:dm:100.1",
+    "sleep:1000",
+    NO_MORE,
+  ]);
 });
 
 test("an event Slack redelivers under a new envelope is acked again but printed once, across connections", async () => {
@@ -122,9 +133,13 @@ test("an event Slack redelivers under a new envelope is acked again but printed 
     { frames: [HELLO, dm("e1", "Ev1")], close: true },
     { frames: [HELLO, dm("e9", "Ev1")], close: true },
   ]);
-  await runSlackSocket(SELF, w.deps, w.abort.signal);
+  const slack = new Slack(async () => Promise.reject(new Error("no reactions without an owner")), fakeClock(0), {
+    token: "xoxb-t",
+  });
+  const announce = announceSlackInbound(slack, undefined, (line) => w.log.push(line), w.deps.warn);
+  await runSlackSocket(SELF, { ...w.deps, emit: (i) => void announce([i]) }, w.abort.signal);
   expect(w.log.filter((e) => e.startsWith("ack:"))).toEqual(["ack:e1", "ack:e9"]);
-  expect(w.log.filter((e) => e.startsWith("emit:"))).toEqual(["emit:dm:100.1"]);
+  expect(w.log.filter((e) => e.startsWith("INBOUND"))).toEqual(['INBOUND dm D1 - 100.1 U_OWNER "hi"']);
 });
 
 test("an interactive envelope is acked on arrival and its payload handed over once per delivery, in order", async () => {

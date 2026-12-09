@@ -1,11 +1,13 @@
 /**
  * Slack Socket Mode inbound (#1). A bot token cannot read the threads view or the unread counts, so on the poll alone a
  * DM's main line and an @mention never arrive. Socket Mode pushes them: the app-level token opens a WebSocket, Slack
- * sends each event in an envelope, and every envelope is acked by its id. Replies in threads the Dori posted in stay
- * with the poll (`own-thread`), so a message never arrives twice.
+ * sends each event in an envelope, and every envelope is acked by its id. A reply in a thread the Dori posted in
+ * (`message.channels`, `message.groups`, or a DM or mention inside such a thread) is printed at once as `own-thread` and
+ * recorded in the thread ledger, so the poll, kept as the safety net for missed events, does not print it again.
  */
 import type { Inbound } from "./slack-inbound.ts";
 import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts";
+import type { Hearing } from "./thread-ledger.ts";
 
 type SocketEvent = {
   readonly type?: string;
@@ -23,7 +25,7 @@ type SocketEvent = {
 type Envelope = {
   readonly type?: string;
   readonly envelope_id?: string;
-  readonly payload?: { readonly event_id?: string; readonly event?: SocketEvent };
+  readonly payload?: { readonly event?: SocketEvent };
 };
 
 /** A button, select or Submit pressed in a message (`dori ask`): the payload goes to `SocketDeps.interact` as sent. */
@@ -32,20 +34,30 @@ type Interactive = { readonly type: "interactive"; readonly envelope_id?: string
 export type SocketFrame = {
   readonly ack?: string;
   readonly inbound?: Inbound;
-  readonly eventId?: string;
   readonly interactive?: unknown;
   readonly hello?: true;
   readonly disconnect?: true;
 };
 
 const DIRECT: ReadonlySet<string> = new Set(["im", "mpim"]);
+const CHANNEL: ReadonlySet<string> = new Set(["channel", "group"]);
+
+/**
+ * A channel or group message counts only as a thread reply, and not from another app (`bot_message`, left to the poll):
+ * `own-thread` until the ledger says the thread is not.
+ */
+const sourceOf = (e: SocketEvent, threadTs: string | undefined): Inbound["source"] | undefined => {
+  if (e.type === "app_mention") return "mention";
+  if (e.type !== "message") return undefined;
+  if (DIRECT.has(e.channel_type ?? "")) return "dm";
+  return CHANNEL.has(e.channel_type ?? "") && threadTs && e.subtype !== "bot_message" ? "own-thread" : undefined;
+};
 
 const inboundOf = (e: SocketEvent, self: SlackIdentity): Inbound | undefined => {
   if (!e.channel || !e.ts || !fromOtherSlackIdentity(e, self)) return undefined;
-  const source =
-    e.type === "app_mention" ? "mention" : e.type === "message" && DIRECT.has(e.channel_type ?? "") ? "dm" : undefined;
-  if (!source) return undefined;
   const threadTs = e.thread_ts !== undefined && e.thread_ts !== e.ts ? e.thread_ts : undefined;
+  const source = sourceOf(e, threadTs);
+  if (!source) return undefined;
   return { source, channel: e.channel, ts: e.ts, threadTs, user: e.user, botId: e.bot_id, text: e.text };
 };
 
@@ -66,12 +78,7 @@ export const readSocketFrame = (raw: string, self: SlackIdentity): SocketFrame =
   }
   const event = env.type === "events_api" ? env.payload?.event : undefined;
   const inbound = event ? inboundOf(event, self) : undefined;
-  const eventId = inbound ? env.payload?.event_id : undefined;
-  return {
-    ...(env.envelope_id ? { ack: env.envelope_id } : {}),
-    ...(inbound ? { inbound } : {}),
-    ...(eventId ? { eventId } : {}),
-  };
+  return { ...(env.envelope_id ? { ack: env.envelope_id } : {}), ...(inbound ? { inbound } : {}) };
 };
 
 export type SocketConnection = { readonly send: (data: string) => void; readonly close: () => void };
@@ -84,12 +91,13 @@ export type SocketDeps = {
     url: string,
     on: { readonly message: (raw: string) => void; readonly closed: () => void },
   ) => SocketConnection;
-  /** The thread ledger's `channel:rootTs` keys, read fresh so threads other processes recorded count too. */
-  readonly ownThreads: () => Promise<ReadonlySet<string>>;
+  /** `ThreadLedger.hear`: read fresh, so threads other processes recorded count too. */
+  readonly hear: (channel: string, rootTs: string, ts: string) => Promise<Hearing>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly after: (ms: number, callback: () => void) => () => void;
   /** Told once, on the first hello, so a reconnect does not wake a watcher. */
   readonly ready: () => void;
+  /** Each message may come more than once (a redelivery, an `app_mention` beside its `message`); the printer dedupes. */
   readonly emit: (inbound: Inbound) => void;
   /** Each interactive payload, in arrival order; the next frame's work waits for it, its ack never does. */
   readonly interact: (payload: unknown) => Promise<void>;
@@ -103,23 +111,20 @@ export const IDLE_MS = 10 * 60_000;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** Slack redelivers an envelope whose ack it missed, so events already printed are remembered across connections. */
-const SEEN_LIMIT = 500;
-const seenEvents = () => {
-  const keys = new Set<string>();
-  return (key: string): boolean => {
-    if (keys.has(key)) return false;
-    keys.add(key);
-    if (keys.size > SEEN_LIMIT) keys.delete(keys.values().next().value as string);
-    return true;
-  };
+/**
+ * A message in a ledger thread is recorded before it is printed: a ledger that cannot be written leaves it to the
+ * poll rather than printing it twice. One already seen or heard, and a channel reply outside the ledger, is dropped.
+ */
+const deliver = async (i: Inbound, deps: SocketDeps): Promise<void> => {
+  const hearing = i.threadTs ? await deps.hear(i.channel, i.threadTs, i.ts) : "untracked";
+  if (hearing === "heard") deps.emit({ ...i, source: "own-thread" });
+  else if (hearing === "untracked" && i.source !== "own-thread") deps.emit(i);
 };
 
 type Run = {
   readonly self: SlackIdentity;
   readonly deps: SocketDeps;
   readonly hello: () => void;
-  readonly firstSight: (key: string) => boolean;
   readonly signal: AbortSignal | undefined;
 };
 
@@ -150,9 +155,7 @@ const connection = (url: string, run: Run): Promise<boolean> =>
         greeted = true;
         run.hello();
       }
-      const i = frame.inbound;
-      const fresh = i !== undefined && run.firstSight(frame.eventId ?? `${i.source}:${i.channel}:${i.ts}`);
-      if (fresh && !(i.threadTs && (await deps.ownThreads()).has(`${i.channel}:${i.threadTs}`))) deps.emit(i);
+      if (frame.inbound) await deliver(frame.inbound, deps);
       if (frame.interactive !== undefined) await deps.interact(frame.interactive);
       if (frame.disconnect) end();
     };
@@ -188,7 +191,7 @@ export const runSlackSocket = async (self: SlackIdentity, deps: SocketDeps, sign
     if (!announced) deps.ready();
     announced = true;
   };
-  const run: Run = { self, deps, hello, firstSight: seenEvents(), signal };
+  const run: Run = { self, deps, hello, signal };
   while (!signal?.aborted) {
     try {
       if (await connection(await deps.open(), run)) backoff = FIRST_BACKOFF_MS;

@@ -4,7 +4,7 @@ import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts"
 import { type LedgerThread, type ThreadLedger, tsAfter } from "./thread-ledger.ts";
 
 export type Inbound = {
-  /** `dm` and `mention` come from Socket Mode (slack-socket.ts); the rest from the poll. */
+  /** `dm` and `mention` come from Socket Mode (slack-socket.ts), `own-thread` from both; the rest from the poll. */
   readonly source: "threads-view" | "own-thread" | "unread" | "dm" | "mention";
   readonly channel: string;
   readonly ts: string;
@@ -24,12 +24,28 @@ export const slackInboundLine = (i: Inbound): string =>
  * out, instead of after the lead has reasoned about the line (#6). A reaction runs beside the inbox, never in its way:
  * one waiting out a 429 holds back no later line, no other receipt and no next poll, so callers do not await the
  * returned promise. It settles once the batch's reactions have; a failed Slack request is warned, never rethrown.
+ * Socket Mode and the poll share one announcer, so a message either one already printed (its last 500, by channel and
+ * ts) is skipped: a redelivered event, an `app_mention` beside its `message`, a reply the poll walked meanwhile.
  */
-export const announceSlackInbound =
-  (slack: Slack, ownerId: string | undefined, print: (line: string) => void, warn: (message: string) => void) =>
-  (batch: readonly Inbound[]): Promise<void> => {
+export const announceSlackInbound = (
+  slack: Slack,
+  ownerId: string | undefined,
+  print: (line: string) => void,
+  warn: (message: string) => void,
+) => {
+  const printed = new Set<string>();
+  const firstPrint = (i: Inbound): boolean => {
+    if (!i.ts) return true;
+    const key = `${i.channel}:${i.ts}`;
+    if (printed.has(key)) return false;
+    printed.add(key);
+    if (printed.size > 500) printed.delete(printed.values().next().value as string);
+    return true;
+  };
+  return (batch: readonly Inbound[]): Promise<void> => {
     const reactions: Promise<void>[] = [];
     for (const i of batch) {
+      if (!firstPrint(i)) continue;
       print(slackInboundLine(i));
       if (!ownerId || i.user !== ownerId || i.botId || !i.ts) continue;
       reactions.push(
@@ -42,6 +58,7 @@ export const announceSlackInbound =
     }
     return Promise.all(reactions).then(() => {});
   };
+};
 
 type Msg = {
   readonly ts?: string;
@@ -146,6 +163,16 @@ export const pollSlackInbound = async (
   )) as {
     threads?: readonly ThreadView[];
   };
+  const walks: { readonly t: LedgerThread; readonly messages: readonly Msg[] }[] = [];
+  for (const t of await ledger.list()) walks.push({ t, messages: await threadReplies(slack, ledger, t, opts.warn) });
+  const counts = (await userTokenOnly(slack, "client.counts", {}, "the unread counts", opts.warn)) as {
+    channels?: readonly Counted[];
+    ims?: readonly Counted[];
+    mpims?: readonly Counted[];
+  };
+
+  // Every Slack request is above and nothing is marked seen until all have answered: a poll that fails part way
+  // leaves the ledger as it was, so neither the next poll nor Socket Mode skips a reply this one never printed.
   for (const t of view.threads ?? []) {
     const channel = t.root_msg?.channel;
     if (!channel) continue;
@@ -164,30 +191,32 @@ export const pollSlackInbound = async (
     }
   }
 
-  for (const t of await ledger.list()) {
+  const walked = walks.map(({ t, messages }) => {
     let newest = t.seenTs;
-    for (const m of await threadReplies(slack, ledger, t, opts.warn)) {
+    const replies: (Msg & { readonly ts: string })[] = [];
+    for (const m of messages) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
-      if (fromOthers(m))
-        add({
-          source: "own-thread",
-          channel: t.channel,
-          ts: m.ts,
-          threadTs: t.rootTs,
-          user: m.user,
-          botId: m.bot_id,
-          text: m.text,
-        });
+      if (fromOthers(m)) replies.push({ ...m, ts: m.ts });
     }
-    if (newest !== t.seenTs) await ledger.markSeen(t.channel, t.rootTs, newest);
-  }
+    return { t, newest, replies };
+  });
+  // Settled against the ledger as it is now, not as listed: Socket Mode may have heard a reply while Slack answered.
+  const fresh = await ledger.walk(
+    walked.map(({ t, newest, replies }) => ({ t, newest, ts: replies.map((m) => m.ts) })),
+  );
+  for (const [n, { t, replies }] of walked.entries())
+    for (const m of replies.filter((m) => fresh[n]?.includes(m.ts)))
+      add({
+        source: "own-thread",
+        channel: t.channel,
+        ts: m.ts,
+        threadTs: t.rootTs,
+        user: m.user,
+        botId: m.bot_id,
+        text: m.text,
+      });
 
-  const counts = (await userTokenOnly(slack, "client.counts", {}, "the unread counts", opts.warn)) as {
-    channels?: readonly Counted[];
-    ims?: readonly Counted[];
-    mpims?: readonly Counted[];
-  };
   for (const c of [
     ...(counts.ims ?? []),
     ...(counts.mpims ?? []),
