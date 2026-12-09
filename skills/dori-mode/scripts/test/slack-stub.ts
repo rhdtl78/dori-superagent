@@ -1,0 +1,68 @@
+import { appendFileSync } from "node:fs";
+
+// Preloaded into a CLI process by inbound-eyes-cli.test.ts: a bot token's Slack. Every Web API call is appended to
+// $DORI_TEST_FETCH_LOG; a watched thread holds the owner, a guest and an app posting under the owner's ID; Socket Mode
+// is a loopback WebSocket that says hello and pushes one DM from the owner. $DORI_TEST_REACTIONS_ERROR makes
+// reactions.add answer that error; $DORI_TEST_REACTIONS_429 makes the first one a 429 with a 30 s Retry-After.
+// "STUB_POLL <n>" goes to stderr from the second poll on.
+const log = process.env["DORI_TEST_FETCH_LOG"] ?? "";
+const refusal = process.env["DORI_TEST_REACTIONS_ERROR"];
+let limited = process.env["DORI_TEST_REACTIONS_429"] !== undefined;
+let polls = 0;
+
+const socketUrl = (): string => {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : new Response("upgrade required", { status: 426 })),
+    websocket: {
+      open: (ws) => {
+        ws.send(JSON.stringify({ type: "hello" }));
+        ws.send(
+          JSON.stringify({
+            type: "events_api",
+            envelope_id: "e1",
+            payload: {
+              event_id: "Ev1",
+              event: { type: "message", channel: "D1", channel_type: "im", ts: "300.1", user: "U_OWNER", text: "dm" },
+            },
+          }),
+        );
+      },
+      message: () => {},
+    },
+  });
+  return `ws://127.0.0.1:${server.port}`;
+};
+
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const method = String(input).split("/").pop() ?? "";
+  const raw = typeof init?.body === "string" ? init.body : "";
+  const body = raw.startsWith("{") ? JSON.parse(raw) : Object.fromEntries(new URLSearchParams(raw));
+  appendFileSync(log, `${JSON.stringify({ method, body })}\n`);
+  const answer = (value: object) => new Response(JSON.stringify(value), { status: 200 });
+  if (method === "auth.test") return answer({ ok: true, user_id: "U_DORI", bot_id: "B_DORI" });
+  if (method === "bots.info") return answer({ ok: true, bot: { app_id: "A_DORI" } });
+  if (method === "apps.connections.open") return answer({ ok: true, url: socketUrl() });
+  if (method === "conversations.replies") {
+    if (++polls > 1) console.error(`STUB_POLL ${polls}`);
+    return answer({
+      ok: true,
+      messages: [
+        { ts: "100.1", user: "U_DORI", text: "root" },
+        { ts: "101.1", user: "U_OWNER", text: "first" },
+        { ts: "102.1", user: "U_GUEST", text: "guest" },
+        { ts: "103.1", user: "U_OWNER", bot_id: "B_OTHER", text: "an app as the owner" },
+        { ts: "104.1", user: "U_OWNER", text: "second" },
+      ],
+    });
+  }
+  if (method === "reactions.add") {
+    if (limited) {
+      limited = false;
+      return new Response("{}", { status: 429, headers: { "retry-after": "30" } });
+    }
+    return answer(refusal ? { ok: false, error: refusal } : { ok: true });
+  }
+  return answer({ ok: false, error: "not_allowed_token_type" });
+}) as typeof fetch;

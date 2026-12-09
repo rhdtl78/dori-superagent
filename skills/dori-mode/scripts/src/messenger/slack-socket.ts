@@ -42,7 +42,7 @@ const inboundOf = (e: SocketEvent, self: SlackIdentity): Inbound | undefined => 
     e.type === "app_mention" ? "mention" : e.type === "message" && DIRECT.has(e.channel_type ?? "") ? "dm" : undefined;
   if (!source) return undefined;
   const threadTs = e.thread_ts !== undefined && e.thread_ts !== e.ts ? e.thread_ts : undefined;
-  return { source, channel: e.channel, ts: e.ts, threadTs, user: e.user, text: e.text };
+  return { source, channel: e.channel, ts: e.ts, threadTs, user: e.user, botId: e.bot_id, text: e.text };
 };
 
 export const readSocketFrame = (raw: string, self: SlackIdentity): SocketFrame => {
