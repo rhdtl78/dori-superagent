@@ -142,7 +142,7 @@ const telegramInbound = async (stateDir: string, minutes: number): Promise<void>
 };
 
 /** Socket Mode beside the poll (#1): the DMs and @mentions a bot token's poll cannot read. */
-const slackSocket = (stateDir: string, self: SlackIdentity): Promise<void> => {
+const slackSocket = (stateDir: string, self: SlackIdentity, warn: (message: string) => void): Promise<void> => {
   let appToken: string;
   try {
     appToken = slackAppToken();
@@ -168,7 +168,7 @@ const slackSocket = (stateDir: string, self: SlackIdentity): Promise<void> => {
     },
     ready: () => console.log("INBOUND_READY slack socket"),
     emit: (i) => console.log(slackInboundLine(i)),
-    warn: (m) => console.log(`WARN ${m}`.slice(0, 300)),
+    warn,
   });
 };
 
@@ -186,7 +186,9 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
     told.add(message);
   };
   const self = await slackIdentity(slack, warn);
-  const socket = values["socket"] ? slackSocket(config.stateDir, self) : undefined;
+  // On a user token the poll already reads DMs and mentions, so Socket Mode would deliver them twice.
+  if (values["socket"] && !self.selfBotId) die("--socket needs a bot token: a user token's poll already reads DMs");
+  const socket = values["socket"] ? slackSocket(config.stateDir, self, warn) : undefined;
   console.log("INBOUND_READY slack");
   const poll = every(minutes, async () => {
     for (const i of await pollSlackInbound(slack, ledger, { ...self, warn })) console.log(slackInboundLine(i));

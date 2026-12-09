@@ -23,12 +23,13 @@ type SocketEvent = {
 type Envelope = {
   readonly type?: string;
   readonly envelope_id?: string;
-  readonly payload?: { readonly event?: SocketEvent };
+  readonly payload?: { readonly event_id?: string; readonly event?: SocketEvent };
 };
 
 export type SocketFrame = {
   readonly ack?: string;
   readonly inbound?: Inbound;
+  readonly eventId?: string;
   readonly hello?: true;
   readonly disconnect?: true;
 };
@@ -57,7 +58,12 @@ export const readSocketFrame = (raw: string, self: SlackIdentity): SocketFrame =
   if (env.type === "disconnect") return { disconnect: true };
   const event = env.type === "events_api" ? env.payload?.event : undefined;
   const inbound = event ? inboundOf(event, self) : undefined;
-  return { ...(env.envelope_id ? { ack: env.envelope_id } : {}), ...(inbound ? { inbound } : {}) };
+  const eventId = inbound ? env.payload?.event_id : undefined;
+  return {
+    ...(env.envelope_id ? { ack: env.envelope_id } : {}),
+    ...(inbound ? { inbound } : {}),
+    ...(eventId ? { eventId } : {}),
+  };
 };
 
 export type SocketConnection = { readonly send: (data: string) => void; readonly close: () => void };
@@ -86,9 +92,30 @@ export const IDLE_MS = 10 * 60_000;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** One connection: settles when it closes, says disconnect or goes quiet, with whether it ever said hello. */
-const connection = (url: string, self: SlackIdentity, deps: SocketDeps, hello: () => void): Promise<boolean> =>
+/** Slack redelivers an envelope whose ack it missed, so events already printed are remembered across connections. */
+const SEEN_LIMIT = 500;
+const seenEvents = () => {
+  const keys = new Set<string>();
+  return (key: string): boolean => {
+    if (keys.has(key)) return false;
+    keys.add(key);
+    if (keys.size > SEEN_LIMIT) keys.delete(keys.values().next().value as string);
+    return true;
+  };
+};
+
+type Run = {
+  readonly self: SlackIdentity;
+  readonly deps: SocketDeps;
+  readonly hello: () => void;
+  readonly firstSight: (key: string) => boolean;
+  readonly signal: AbortSignal | undefined;
+};
+
+/** One connection: settles when it closes, says disconnect, goes quiet or is aborted, with whether it said hello. */
+const connection = (url: string, run: Run): Promise<boolean> =>
   new Promise((resolve) => {
+    const { self, deps, signal } = run;
     let greeted = false;
     let ended = false;
     let cancelIdle = () => {};
@@ -98,6 +125,7 @@ const connection = (url: string, self: SlackIdentity, deps: SocketDeps, hello: (
       if (ended) return;
       ended = true;
       cancelIdle();
+      signal?.removeEventListener("abort", end);
       conn?.close();
       // Frames already queued are handled first, so a hello just before the close still counts.
       void queue.then(() => resolve(greeted));
@@ -106,26 +134,30 @@ const connection = (url: string, self: SlackIdentity, deps: SocketDeps, hello: (
       cancelIdle();
       cancelIdle = deps.after(IDLE_MS, end);
     };
-    const handle = async (raw: string) => {
-      const frame = readSocketFrame(raw, self);
-      // The ack goes first: Slack redelivers an envelope it does not see acked within three seconds.
-      if (frame.ack) conn?.send(JSON.stringify({ envelope_id: frame.ack }));
+    const handle = async (frame: SocketFrame) => {
       if (frame.hello) {
         greeted = true;
-        hello();
+        run.hello();
       }
       const i = frame.inbound;
-      if (i && !(i.threadTs && (await deps.ownThreads()).has(`${i.channel}:${i.threadTs}`))) deps.emit(i);
+      const fresh = i !== undefined && run.firstSight(frame.eventId ?? `${i.source}:${i.channel}:${i.ts}`);
+      if (fresh && !(i.threadTs && (await deps.ownThreads()).has(`${i.channel}:${i.threadTs}`))) deps.emit(i);
       if (frame.disconnect) end();
     };
+    signal?.addEventListener("abort", end, { once: true });
     conn = deps.connect(url, {
       message: (raw) => {
+        if (ended) return;
         watchIdle();
-        queue = queue.then(() => handle(raw)).catch((e: unknown) => deps.warn(`slack socket: ${message(e)}`));
+        const frame = readSocketFrame(raw, self);
+        // Acked on arrival, never behind earlier frames' work: Slack redelivers what it does not see acked in 3 s.
+        if (frame.ack) conn?.send(JSON.stringify({ envelope_id: frame.ack }));
+        queue = queue.then(() => handle(frame)).catch((e: unknown) => deps.warn(`slack socket: ${message(e)}`));
       },
       closed: end,
     });
-    watchIdle();
+    if (ended) conn.close();
+    else watchIdle();
   });
 
 /** Keeps a Socket Mode connection open until `signal` aborts, reopening with backoff that a hello resets. */
@@ -136,9 +168,10 @@ export const runSlackSocket = async (self: SlackIdentity, deps: SocketDeps, sign
     if (!announced) deps.ready();
     announced = true;
   };
+  const run: Run = { self, deps, hello, firstSight: seenEvents(), signal };
   while (!signal?.aborted) {
     try {
-      if (await connection(await deps.open(), self, deps, hello)) backoff = FIRST_BACKOFF_MS;
+      if (await connection(await deps.open(), run)) backoff = FIRST_BACKOFF_MS;
     } catch (e) {
       deps.warn(`slack socket: ${message(e)}`);
     }

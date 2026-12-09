@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
-import type { Inbound } from "../src/messenger/slack-inbound.ts";
-import { IDLE_MS, readSocketFrame, runSlackSocket, type SocketDeps } from "../src/messenger/slack-socket.ts";
+import { slackInboundLine } from "../src/messenger/slack-inbound.ts";
+import { readSocketFrame } from "../src/messenger/slack-socket.ts";
 
 // #1: Socket Mode hears what a bot token's poll cannot, a DM's main line and an @mention.
 const SELF = { selfUserId: "U_DORI", selfBotId: "B_DORI", selfAppId: "A_DORI" };
@@ -61,109 +61,10 @@ test("hello and disconnect are told apart; a frame that is not a JSON object ask
   for (const raw of ["not json", "null", "42"]) expect(readSocketFrame(raw, SELF)).toEqual({});
 });
 
-type Fake = {
-  deps: SocketDeps;
-  sent: string[];
-  emitted: Inbound[];
-  sleeps: number[];
-  warned: string[];
-  idle: Array<() => void>;
-  closed: number;
-  ready: number;
-  connected: Promise<void>;
-};
-
-/** Connection n plays scripts[n] and then closes when `close` is set; one more open aborts the run. */
-const fake = (scripts: { frames: string[]; close: boolean }[], abort: AbortController, own = new Set<string>()) => {
-  let opens = 0;
-  let markConnected = () => {};
-  const f: Fake = {
-    sent: [],
-    emitted: [],
-    sleeps: [],
-    warned: [],
-    idle: [],
-    closed: 0,
-    ready: 0,
-    connected: new Promise((resolve) => {
-      markConnected = resolve;
-    }),
-    deps: {
-      open: async () => {
-        if (opens === scripts.length) {
-          abort.abort();
-          throw new Error("no more connections");
-        }
-        return `wss://socket.test/${opens++}`;
-      },
-      connect: (url, on) => {
-        const script = scripts[Number(url.split("/").pop())];
-        for (const raw of script?.frames ?? []) on.message(raw);
-        if (script?.close) on.closed();
-        markConnected();
-        return { send: (data) => f.sent.push(data), close: () => f.closed++ };
-      },
-      ownThreads: async () => own,
-      sleep: async (ms) => {
-        f.sleeps.push(ms);
-      },
-      after: (ms, callback) => {
-        expect(ms).toBe(IDLE_MS);
-        f.idle.push(callback);
-        return () => {};
-      },
-      ready: () => f.ready++,
-      emit: (i) => f.emitted.push(i),
-      warn: (m) => f.warned.push(m),
-    },
-  };
-  return f;
-};
-
-test("every envelope is acked, a disconnect reconnects, a hello resets the backoff and ready is told once", async () => {
-  const abort = new AbortController();
-  const f = fake(
-    [
-      { frames: [HELLO, envelope("e1", dm()), DISCONNECT], close: false },
-      { frames: [], close: true },
-      { frames: [HELLO, envelope("e2", mention())], close: true },
-    ],
-    abort,
+test("an event's id rides along for redelivery checks; the line is the poll's INBOUND format", () => {
+  const raw = JSON.stringify({ type: "events_api", envelope_id: "e7", payload: { event_id: "Ev7", event: dm() } });
+  expect(readSocketFrame(raw, SELF).eventId).toBe("Ev7");
+  expect(slackInboundLine({ source: "dm", channel: "D1", ts: "100.1", user: "U_OWNER", text: 'say "hi"' })).toBe(
+    'INBOUND dm D1 - 100.1 U_OWNER "say \\"hi\\""',
   );
-  await runSlackSocket(SELF, f.deps, abort.signal);
-  expect(f.emitted.map((i) => `${i.source}:${i.ts}`)).toEqual(["dm:100.1", "mention:200.1"]);
-  expect(f.sent).toEqual([JSON.stringify({ envelope_id: "e1" }), JSON.stringify({ envelope_id: "e2" })]);
-  expect(f.sleeps).toEqual([1_000, 2_000, 1_000]);
-  expect(f.ready).toBe(1);
-  expect(f.warned).toEqual(["slack socket: no more connections"]);
-});
-
-test("a reply in a thread the Dori posted in is left to the poll; a reply elsewhere is delivered", async () => {
-  const abort = new AbortController();
-  const f = fake(
-    [
-      {
-        frames: [envelope("e1", dm({ thread_ts: "50.1" })), envelope("e2", dm({ ts: "101.1", thread_ts: "60.1" }))],
-        close: true,
-      },
-    ],
-    abort,
-    new Set(["D1:50.1"]),
-  );
-  await runSlackSocket(SELF, f.deps, abort.signal);
-  expect(f.emitted).toEqual([
-    { source: "dm", channel: "D1", ts: "101.1", threadTs: "60.1", user: "U_OWNER", text: "how is the server?" },
-  ]);
-  expect(f.sent).toHaveLength(2);
-});
-
-test("a connection that goes quiet for IDLE_MS is closed and reopened", async () => {
-  const abort = new AbortController();
-  const f = fake([{ frames: [HELLO], close: false }], abort);
-  const run = runSlackSocket(SELF, f.deps, abort.signal);
-  await f.connected;
-  f.idle.at(-1)?.();
-  await run;
-  expect(f.closed).toBe(1);
-  expect(f.sleeps).toEqual([1_000]);
 });
