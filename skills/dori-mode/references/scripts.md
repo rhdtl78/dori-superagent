@@ -171,7 +171,7 @@ Keeps the account shown as online until stopped.
 - **Slack, user token:** it opens one web-client-type socket and tickles it every minute. Slack shows a user active only while such a socket is open, and auto-aways an idle one after about 30 minutes.
 - Run one instance per account. Two writers flip each other's presence.
 
-### `dori inbound slack [--loop MIN]`
+### `dori inbound slack [--loop MIN] [--socket]`
 For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see `setup.md`. A missing scope prints one startup warning and inbound continues excluding its own user and bot IDs. App ID exclusion applies when the lookup succeeds.
 
 Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from three places, each message once:
@@ -180,6 +180,12 @@ Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from t
 - `unread`: DMs, group DMs and channels with unread mentions.
 
 Messages from other people and agents with a user ID are delivered; the Dori's own user, bot and app identities and housekeeping events are skipped. Every message the Dori posts records its thread in `<stateDir>/slack-threads.json`, whichever helper sends it, so a guest's untagged reply under a root posted with a raw API call is still found.
+
+A bot token is refused the threads view and the unread counts (`not_allowed_token_type`, one WARN each), so on the poll alone it hears only `own-thread`. `--socket` adds Slack Socket Mode beside the poll, with the app-level token (`xapp-`, `connections:write`) read from the file `DORI_SLACK_APP_TOKEN_FILE` names, else `slack-app-token` next to the config. That file gets the same checks as `slack-token` (owner-only, a regular file, inside this home); there is no raw-token variable. It prints `INBOUND_READY slack socket` on the first `hello`, then two more sources:
+- `dm`: a message in a DM or group DM;
+- `mention`: an @mention of the Dori in a channel.
+
+Every envelope is acked by its id, the same identity filter applies, and a reply in a thread the Dori posted in is left to `own-thread`, so nothing arrives twice. A `disconnect`, a close or an error reopens the socket with backoff (1 s doubling to 60 s, reset by a `hello`), and 10 minutes with no frame reopens it, since a half-open connection never closes. The Slack app needs Socket Mode on and the bot events `message.im`, `message.mpim` and `app_mention`.
 
 ### `dori inbound telegram [--loop MIN]`
 Prints `INBOUND <source> <chat> <thread> <update-id> mid=<message_id> <from> <text>[ file=<kind>:<file_id>]`, keeping Slack's field order — `source` is `dm`, `topic`, `edit:dm` or `edit:topic`. `mid=<message_id>` is always present (never optional, so later fields never shift; `-` when unknown) and names the Telegram message behind the line: a new message and the edits that replace it share the same `mid=`, so a consumer can pair an edit with the original line. A media message appends ` file=<kind>:<file_id>` (voice, audio, video, video_note, animation, document, photo); the line carries the `file_id`, which a caller can pass to Telegram's `getFile`. Live-location shares arrive as a stream of edits carrying only coordinates — those are dropped, not one line each. The corrupt-offset WARN prints to stdout, like every other inbound WARN. Without `--loop` the command is exactly one poll and returns, productive or not. Long-polls `getUpdates`:

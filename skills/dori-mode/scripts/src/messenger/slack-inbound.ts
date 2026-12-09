@@ -4,13 +4,18 @@ import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts"
 import { type ThreadLedger, tsAfter } from "./thread-ledger.ts";
 
 export type Inbound = {
-  readonly source: "threads-view" | "own-thread" | "unread";
+  /** `dm` and `mention` come from Socket Mode (slack-socket.ts); the rest from the poll. */
+  readonly source: "threads-view" | "own-thread" | "unread" | "dm" | "mention";
   readonly channel: string;
   readonly ts: string;
   readonly threadTs?: string | undefined;
   readonly user?: string | undefined;
   readonly text?: string | undefined;
 };
+
+/** The one INBOUND line format both the poll and Socket Mode print. */
+export const slackInboundLine = (i: Inbound): string =>
+  `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
 
 type Msg = {
   readonly ts?: string;

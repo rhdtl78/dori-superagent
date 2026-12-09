@@ -3,9 +3,10 @@ import { type Command, die, envSlackToken, every, slackAuth } from "./cli-contex
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
-import { slackIdentity } from "./messenger/slack-identity.ts";
-import { pollSlackInbound } from "./messenger/slack-inbound.ts";
+import { type SlackIdentity, slackIdentity } from "./messenger/slack-identity.ts";
+import { pollSlackInbound, slackInboundLine } from "./messenger/slack-inbound.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
+import { runSlackSocket } from "./messenger/slack-socket.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { envInt, fileTgInboundStore, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
 import { formatTelegramInbound } from "./messenger/telegram-line.ts";
@@ -13,6 +14,7 @@ import { ThreadLedger } from "./messenger/thread-ledger.ts";
 import { realTimers } from "./messenger/typing.ts";
 import { transcribe, TranscriptionError } from "./messenger/voice.ts";
 import { realClock, run } from "./run.ts";
+import { slackAppToken } from "./slack-token.ts";
 
 /** Messenger errors are one line, never a stack. */
 export const messengerErrors = [MessengerError, UnsafeMessageError, TranscriptionError] as const;
@@ -139,8 +141,40 @@ const telegramInbound = async (stateDir: string, minutes: number): Promise<void>
   );
 };
 
-const inbound: Command = async ({ key, loopMinutes, config }) => {
+/** Socket Mode beside the poll (#1): the DMs and @mentions a bot token's poll cannot read. */
+const slackSocket = (stateDir: string, self: SlackIdentity): Promise<void> => {
+  let appToken: string;
+  try {
+    appToken = slackAppToken();
+  } catch (e) {
+    return die(e instanceof Error ? e.message : String(e));
+  }
+  const app = new Slack(fetchHttp, realClock, { token: appToken });
+  const ledgerFile = `${stateDir}/slack-threads.json`;
+  return runSlackSocket(self, {
+    open: async () => String((await app.call("apps.connections.open", {}))["url"]),
+    connect: (url, on) => {
+      const ws = new WebSocket(url);
+      ws.addEventListener("message", (e) => on.message(String(e.data)));
+      ws.addEventListener("close", () => on.closed());
+      ws.addEventListener("error", () => ws.close());
+      return { send: (data) => ws.send(data), close: () => ws.close() };
+    },
+    ownThreads: async () => new Set((await new ThreadLedger(ledgerFile).list()).map((t) => `${t.channel}:${t.rootTs}`)),
+    sleep: (ms) => Bun.sleep(ms),
+    after: (ms, callback) => {
+      const timer = setTimeout(callback, ms);
+      return () => clearTimeout(timer);
+    },
+    ready: () => console.log("INBOUND_READY slack socket"),
+    emit: (i) => console.log(slackInboundLine(i)),
+    warn: (m) => console.log(`WARN ${m}`.slice(0, 300)),
+  });
+};
+
+const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   const minutes = loopMinutes();
+  if (values["socket"] && key !== "slack") die("--socket is for slack only");
   if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
   if (key !== "slack") die("inbound supports slack or telegram");
   const auth = slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN));
@@ -152,13 +186,12 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
     told.add(message);
   };
   const self = await slackIdentity(slack, warn);
+  const socket = values["socket"] ? slackSocket(config.stateDir, self) : undefined;
   console.log("INBOUND_READY slack");
-  await every(minutes, async () => {
-    for (const i of await pollSlackInbound(slack, ledger, { ...self, warn }))
-      console.log(
-        `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`,
-      );
+  const poll = every(minutes, async () => {
+    for (const i of await pollSlackInbound(slack, ledger, { ...self, warn })) console.log(slackInboundLine(i));
   });
+  await Promise.all([poll, socket]);
 };
 
 export const messengerCommands: Readonly<Record<string, Command>> = {
