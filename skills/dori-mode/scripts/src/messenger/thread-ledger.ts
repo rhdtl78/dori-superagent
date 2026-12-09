@@ -90,19 +90,23 @@ export class ThreadLedger {
   }
 
   /**
-   * The poll's walk of one thread, settled against a fresh read in one step: returns the `replies` neither heard by
-   * Socket Mode nor walked meanwhile, and moves seenTs to `newest`. A socket reply heard after this is `already`. A
-   * thread forgotten meanwhile is judged by the entry the poll read and is not written back.
+   * The poll's walk of every thread, settled against a fresh read in one write: for each thread, the replies (`ts`)
+   * neither heard by Socket Mode nor walked meanwhile, with seenTs moved to `newest`. A failed write marks nothing, and a
+   * socket reply heard after this is `already`. A thread forgotten meanwhile (this token can no longer read it) prints
+   * nothing: the entry the poll listed may predate a reply the socket already printed.
    */
-  async walk(t: LedgerThread, newest: string, replies: readonly string[]): Promise<string[]> {
+  async walk(
+    walks: readonly { readonly t: LedgerThread; readonly newest: string; readonly ts: readonly string[] }[],
+  ): Promise<string[][]> {
     const threads = this.read();
-    const k = this.key(t.channel, t.rootTs);
-    const now = threads.get(k) ?? t;
-    const fresh = replies.filter((ts) => tsAfter(ts, now.seenTs) && !now.heard?.includes(ts));
-    if (threads.has(k) && tsAfter(newest, now.seenTs)) {
-      threads.set(k, withSeen(now, newest));
-      this.save(threads);
-    }
+    const fresh = walks.map(({ t, newest, ts }) => {
+      const k = this.key(t.channel, t.rootTs);
+      const now = threads.get(k);
+      if (!now) return [];
+      if (tsAfter(newest, now.seenTs)) threads.set(k, withSeen(now, newest));
+      return ts.filter((r) => tsAfter(r, now.seenTs) && !now.heard?.includes(r));
+    });
+    this.save(threads);
     return fresh;
   }
 

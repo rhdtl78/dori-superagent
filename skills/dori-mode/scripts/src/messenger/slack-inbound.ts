@@ -191,7 +191,7 @@ export const pollSlackInbound = async (
     }
   }
 
-  for (const { t, messages } of walks) {
+  const walked = walks.map(({ t, messages }) => {
     let newest = t.seenTs;
     const replies: (Msg & { readonly ts: string })[] = [];
     for (const m of messages) {
@@ -199,15 +199,14 @@ export const pollSlackInbound = async (
       if (tsAfter(m.ts, newest)) newest = m.ts;
       if (fromOthers(m)) replies.push({ ...m, ts: m.ts });
     }
-    // Settled against the ledger as it is now, not as listed: Socket Mode may have heard a reply while Slack answered.
-    const fresh = new Set(
-      await ledger.walk(
-        t,
-        newest,
-        replies.map((m) => m.ts),
-      ),
-    );
-    for (const m of replies.filter((m) => fresh.has(m.ts)))
+    return { t, newest, replies };
+  });
+  // Settled against the ledger as it is now, not as listed: Socket Mode may have heard a reply while Slack answered.
+  const fresh = await ledger.walk(
+    walked.map(({ t, newest, replies }) => ({ t, newest, ts: replies.map((m) => m.ts) })),
+  );
+  for (const [n, { t, replies }] of walked.entries())
+    for (const m of replies.filter((m) => fresh[n]?.includes(m.ts)))
       add({
         source: "own-thread",
         channel: t.channel,
@@ -217,7 +216,6 @@ export const pollSlackInbound = async (
         botId: m.bot_id,
         text: m.text,
       });
-  }
 
   for (const c of [
     ...(counts.ims ?? []),
