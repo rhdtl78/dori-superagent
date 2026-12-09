@@ -34,6 +34,13 @@ test("a markSeen keeps the threads another instance recorded since this one last
   ]);
 });
 
+test("a socket reply heard while the poll marks the thread seen keeps both changes (#13)", async () => {
+  const ledger = new ThreadLedger(file());
+  await ledger.record("C1", "100.1", "100.1");
+  await Promise.all([ledger.hear("C1", "100.1", "100.5"), ledger.markSeen("C1", "100.1", "100.3")]);
+  expect(await ledger.list()).toEqual([{ channel: "C1", rootTs: "100.1", seenTs: "100.3", heard: ["100.5"] }]);
+});
+
 test("the watch polls a thread the lead posted in after it started, and delivers the reply once", async () => {
   const replies: Record<string, { ts: string; user: string; text: string }[]> = {};
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {

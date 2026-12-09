@@ -42,12 +42,15 @@ export type SocketFrame = {
 const DIRECT: ReadonlySet<string> = new Set(["im", "mpim"]);
 const CHANNEL: ReadonlySet<string> = new Set(["channel", "group"]);
 
-/** A channel or group message counts only as a thread reply: `own-thread` until the ledger says the thread is not. */
+/**
+ * A channel or group message counts only as a thread reply, and not from another app (`bot_message`, left to the poll):
+ * `own-thread` until the ledger says the thread is not.
+ */
 const sourceOf = (e: SocketEvent, threadTs: string | undefined): Inbound["source"] | undefined => {
   if (e.type === "app_mention") return "mention";
   if (e.type !== "message") return undefined;
   if (DIRECT.has(e.channel_type ?? "")) return "dm";
-  return CHANNEL.has(e.channel_type ?? "") && threadTs ? "own-thread" : undefined;
+  return CHANNEL.has(e.channel_type ?? "") && threadTs && e.subtype !== "bot_message" ? "own-thread" : undefined;
 };
 
 const inboundOf = (e: SocketEvent, self: SlackIdentity): Inbound | undefined => {

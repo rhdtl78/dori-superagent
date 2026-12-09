@@ -183,21 +183,30 @@ export const pollSlackInbound = async (
 
   for (const t of await ledger.list()) {
     let newest = t.seenTs;
+    const replies: (Msg & { readonly ts: string })[] = [];
     for (const m of await threadReplies(slack, ledger, t, opts.warn)) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
-      if (fromOthers(m) && !t.heard?.includes(m.ts))
-        add({
-          source: "own-thread",
-          channel: t.channel,
-          ts: m.ts,
-          threadTs: t.rootTs,
-          user: m.user,
-          botId: m.bot_id,
-          text: m.text,
-        });
+      if (fromOthers(m)) replies.push({ ...m, ts: m.ts });
     }
-    if (newest !== t.seenTs) await ledger.markSeen(t.channel, t.rootTs, newest);
+    // Settled against the ledger as it is now, not as listed: Socket Mode may have heard a reply while Slack answered.
+    const fresh = new Set(
+      await ledger.walk(
+        t,
+        newest,
+        replies.map((m) => m.ts),
+      ),
+    );
+    for (const m of replies.filter((m) => fresh.has(m.ts)))
+      add({
+        source: "own-thread",
+        channel: t.channel,
+        ts: m.ts,
+        threadTs: t.rootTs,
+        user: m.user,
+        botId: m.bot_id,
+        text: m.text,
+      });
   }
 
   const counts = (await userTokenOnly(slack, "client.counts", {}, "the unread counts", opts.warn)) as {

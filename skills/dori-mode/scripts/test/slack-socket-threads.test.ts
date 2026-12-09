@@ -42,7 +42,7 @@ const mention = (ts: string, fields: object = {}) => ({
 });
 
 /** One inbound process: a real ledger and announcer, Slack answering `replies` for C1/ROOT and taking reactions. */
-const inbound = (replies: readonly object[] = []) => {
+const inbound = (replies: readonly object[] = [], slackAnswers: Promise<void> = Promise.resolve()) => {
   const lines: string[] = [];
   const reacted: string[] = [];
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
@@ -54,6 +54,7 @@ const inbound = (replies: readonly object[] = []) => {
       return answer({ ok: true });
     }
     if (method !== "conversations.replies") return answer({ ok: false, error: "not_allowed_token_type" });
+    await slackAnswers;
     const p = Object.fromEntries(new URLSearchParams(String(req.body ?? "")));
     const all = p["channel"] === "C1" && p["ts"] === ROOT ? replies : [];
     return answer({ ok: true, messages: all.filter((m) => Number((m as { ts: string }).ts) > Number(p["oldest"])) });
@@ -100,7 +101,7 @@ const inbound = (replies: readonly object[] = []) => {
   const poll = async () => {
     await announce(await pollSlackInbound(slack, ledger, SELF));
   };
-  return { lines, reacted, ledger, socket, poll };
+  return { lines, reacted, ledger, socket, poll, polled: () => pollSlackInbound(slack, ledger, SELF) };
 };
 
 test("an owner reply in an own channel thread prints once over the socket, with eyes, and the poll stays quiet", async () => {
@@ -127,6 +128,34 @@ test("a reply the socket missed before a heard one is still printed by the poll,
   ]);
   await w.poll();
   expect(w.lines).toHaveLength(2);
+});
+
+test("the Dori posting in the thread before the poll does not skip an earlier reply the socket missed", async () => {
+  const w = inbound([reply("300.3", { text: "missed" }), reply("300.5"), reply("300.6", { user: "U_DORI" })]);
+  await w.ledger.record("C1", ROOT, ROOT);
+  await w.socket([envelope("e1", reply("300.5"))]);
+  await w.ledger.record("C1", ROOT, "300.6");
+  await w.poll();
+  expect(w.lines).toEqual([
+    `INBOUND own-thread C1 ${ROOT} 300.5 ${OWNER} "go"`,
+    `INBOUND own-thread C1 ${ROOT} 300.3 ${OWNER} "missed"`,
+  ]);
+});
+
+test("a reply the socket hears while the poll waits on Slack is left out of that poll's answer", async () => {
+  let release = () => {};
+  const w = inbound(
+    [reply("300.5")],
+    new Promise<void>((done) => {
+      release = done;
+    }),
+  );
+  await w.ledger.record("C1", ROOT, ROOT);
+  const polled = w.polled();
+  await w.socket([envelope("e1", reply("300.5"))]);
+  release();
+  expect(await polled).toEqual([]);
+  expect(w.lines).toEqual([`INBOUND own-thread C1 ${ROOT} 300.5 ${OWNER} "go"`]);
 });
 
 test("after a restart, an event for a reply already polled or already heard is not printed again", async () => {
@@ -165,7 +194,7 @@ test("channel chatter is ignored: other threads, top-level messages, a group out
   expect(await w.ledger.list()).toEqual([{ channel: "C1", rootTs: ROOT, seenTs: ROOT }]);
 });
 
-test("a private channel's own thread is heard too; edits, joins, deletes and the Dori's own posts are not", async () => {
+test("a private channel's own thread is heard too; edits, joins, deletes, other apps and the Dori's own posts are not", async () => {
   const w = inbound();
   await w.ledger.record("C1", ROOT, ROOT);
   await w.ledger.record("G1", ROOT, ROOT);
@@ -176,6 +205,7 @@ test("a private channel's own thread is heard too; edits, joins, deletes and the
     envelope("e4", reply("300.5", { user: "U_DORI" })),
     envelope("e5", reply("300.6", { bot_id: "B_DORI", subtype: "bot_message" })),
     envelope("e6", reply("300.7", { channel: "G1", channel_type: "group" })),
+    envelope("e7", reply("300.8", { user: "U_BOT", bot_id: "B_OTHER", subtype: "bot_message" })),
   ]);
   expect(w.lines).toEqual([`INBOUND own-thread G1 ${ROOT} 300.7 ${OWNER} "go"`]);
 });

@@ -70,7 +70,12 @@ test("a send into the thread while its refusal is on the way keeps the thread, w
   ref.ledger = w.ledger;
   expect(await w.poll()).toEqual([LIVE_REPLY]);
   expect(w.warned()).toEqual([]);
-  expect(await w.ledger.list()).toContainEqual({ channel: "C_GONE", rootTs: "1000.000100", seenTs: "1500.000100" });
+  expect(await w.ledger.list()).toContainEqual({
+    channel: "C_GONE",
+    rootTs: "1000.000100",
+    seenTs: "1000.000100",
+    postedTs: "1500.000100",
+  });
 });
 
 for (const refusal of [
