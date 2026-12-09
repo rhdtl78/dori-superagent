@@ -4,7 +4,7 @@ import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
 import { type SlackIdentity, slackIdentity } from "./messenger/slack-identity.ts";
-import { pollSlackInbound, slackInboundLine } from "./messenger/slack-inbound.ts";
+import { announceSlackInbound, type Inbound, pollSlackInbound } from "./messenger/slack-inbound.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { runSlackSocket } from "./messenger/slack-socket.ts";
 import { Telegram } from "./messenger/telegram.ts";
@@ -142,7 +142,12 @@ const telegramInbound = async (stateDir: string, minutes: number): Promise<void>
 };
 
 /** Socket Mode beside the poll (#1): the DMs and @mentions a bot token's poll cannot read. */
-const slackSocket = (stateDir: string, self: SlackIdentity, warn: (message: string) => void): Promise<void> => {
+const slackSocket = (
+  stateDir: string,
+  self: SlackIdentity,
+  announce: (batch: readonly Inbound[]) => Promise<void>,
+  warn: (message: string) => void,
+): Promise<void> => {
   let appToken: string;
   try {
     appToken = slackAppToken();
@@ -167,7 +172,8 @@ const slackSocket = (stateDir: string, self: SlackIdentity, warn: (message: stri
       return () => clearTimeout(timer);
     },
     ready: () => console.log("INBOUND_READY slack socket"),
-    emit: (i) => console.log(slackInboundLine(i)),
+    // Not awaited: the socket keeps acking while a reaction waits out a 429; announce never rejects.
+    emit: (i) => void announce([i]),
     warn,
   });
 };
@@ -189,11 +195,12 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   // On a user token the poll already reads DMs and mentions, so Socket Mode would deliver them twice.
   if (values["socket"] && !self.selfBotId)
     die("--socket needs a bot token: a user token's poll already reads DM replies and unread DMs");
-  const socket = values["socket"] ? slackSocket(config.stateDir, self, warn) : undefined;
+  const ownerId = process.env["DORI_SLACK_OWNER_ID"] || undefined;
+  if (!ownerId) warn("DORI_SLACK_OWNER_ID is not set; inbound adds no eyes read receipt");
+  const announce = announceSlackInbound(slack, ownerId, (line) => console.log(line), warn);
+  const socket = values["socket"] ? slackSocket(config.stateDir, self, announce, warn) : undefined;
   console.log("INBOUND_READY slack");
-  const poll = every(minutes, async () => {
-    for (const i of await pollSlackInbound(slack, ledger, { ...self, warn })) console.log(slackInboundLine(i));
-  });
+  const poll = every(minutes, async () => announce(await pollSlackInbound(slack, ledger, { ...self, warn })));
   await Promise.all([poll, socket]);
 };
 

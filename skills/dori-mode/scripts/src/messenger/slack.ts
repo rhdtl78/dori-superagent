@@ -98,6 +98,15 @@ export class Slack {
     return String(slot["file_id"]);
   }
 
+  /** Adds a reaction; one already there (`already_reacted`, e.g. the lead added it too) counts as added. */
+  async react(channel: string, ts: string, name: string): Promise<void> {
+    try {
+      await this.call("reactions.add", { channel, timestamp: ts, name });
+    } catch (e) {
+      if (!(e instanceof MessengerError) || e.code !== "already_reacted") throw e;
+    }
+  }
+
   async setPresence(presence: "auto" | "away"): Promise<void> {
     await this.call("users.setPresence", { presence });
   }

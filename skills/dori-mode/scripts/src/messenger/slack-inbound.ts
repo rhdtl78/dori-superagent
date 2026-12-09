@@ -17,6 +17,25 @@ export type Inbound = {
 export const slackInboundLine = (i: Inbound): string =>
   `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
 
+/**
+ * Prints a batch's INBOUND lines, then puts the "eyes" read receipt on each of the owner's messages, so it lands within
+ * a second instead of after the lead has reasoned about the line. Every line is out before the first reaction, so a
+ * rate-limited reaction never holds a line back. A failed reaction is warned and never thrown: the line is the inbox.
+ */
+export const announceSlackInbound =
+  (slack: Slack, ownerId: string | undefined, print: (line: string) => void, warn: (message: string) => void) =>
+  async (batch: readonly Inbound[]): Promise<void> => {
+    for (const i of batch) print(slackInboundLine(i));
+    for (const i of batch) {
+      if (!ownerId || i.user !== ownerId || !i.ts) continue;
+      await slack
+        .react(i.channel, i.ts, "eyes")
+        .catch((e: unknown) =>
+          warn(`${e instanceof Error ? e.message : String(e)}; no eyes read receipt, the lead adds it by hand`),
+        );
+    }
+  };
+
 type Msg = {
   readonly ts?: string;
   readonly thread_ts?: string;
