@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const tsAfter = (a: string, b: string): boolean => Number(a) > Number(b);
@@ -19,9 +19,16 @@ export class ThreadLedger {
 
   private async read(): Promise<Map<string, LedgerThread>> {
     const threads = new Map<string, LedgerThread>();
-    const f = Bun.file(this.file);
-    if (await f.exists())
-      for (const t of (await f.json()) as LedgerThread[]) threads.set(this.key(t.channel, t.rootTs), t);
+    // readFileSync reads the whole file it opened; Bun.file().json() reads the size seen at stat time, so a save
+    // renamed in between would hand it a truncated prefix.
+    let raw: string;
+    try {
+      raw = readFileSync(this.file, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return threads;
+      throw e;
+    }
+    for (const t of JSON.parse(raw) as LedgerThread[]) threads.set(this.key(t.channel, t.rootTs), t);
     return threads;
   }
 

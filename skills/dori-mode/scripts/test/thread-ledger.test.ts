@@ -23,7 +23,7 @@ test("a thread another process records after the first read is listed", async ()
   expect(await watch.list()).toEqual([{ channel: "C1", rootTs: "100.1", seenTs: "100.2" }]);
 });
 
-test("a markSeen from a process that read early keeps the threads others recorded since", async () => {
+test("a markSeen keeps the threads another instance recorded since this one last read the file", async () => {
   const watch = new ThreadLedger(file());
   await watch.record("C1", "100.1", "100.1");
   await new ThreadLedger(file()).record("C2", "200.1", "200.1");
