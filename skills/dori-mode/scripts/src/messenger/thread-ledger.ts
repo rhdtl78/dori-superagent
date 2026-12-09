@@ -99,14 +99,19 @@ export class ThreadLedger {
     walks: readonly { readonly t: LedgerThread; readonly newest: string; readonly ts: readonly string[] }[],
   ): Promise<string[][]> {
     const threads = this.read();
+    let moved = false;
     const fresh = walks.map(({ t, newest, ts }) => {
       const k = this.key(t.channel, t.rootTs);
       const now = threads.get(k);
       if (!now) return [];
-      if (tsAfter(newest, now.seenTs)) threads.set(k, withSeen(now, newest));
+      if (tsAfter(newest, now.seenTs)) {
+        threads.set(k, withSeen(now, newest));
+        moved = true;
+      }
       return ts.filter((r) => tsAfter(r, now.seenTs) && !now.heard?.includes(r));
     });
-    this.save(threads);
+    // An idle poll writes nothing: rewriting what it read would only widen the window for losing a send (#12).
+    if (moved) this.save(threads);
     return fresh;
   }
 

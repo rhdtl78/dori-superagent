@@ -74,6 +74,17 @@ test("a walk whose write fails marks no thread seen, so the next walk still retu
   expect(await ledger.walk(walks)).toEqual([["100.5"], ["200.5"]]);
 });
 
+test("a walk that moves no thread writes nothing, so it cannot overwrite another process's send", async () => {
+  const ledger = new ThreadLedger(file());
+  await ledger.record("C1", "100.1", "100.1");
+  const [t] = await ledger.list();
+  if (!t) throw new Error("no thread listed");
+  const tmp = `${file()}.${process.pid}.tmp`;
+  mkdirSync(tmp);
+  expect(await ledger.walk([{ t, newest: t.seenTs, ts: [] }])).toEqual([[]]);
+  rmdirSync(tmp);
+});
+
 test("the watch polls a thread the lead posted in after it started, and delivers the reply once", async () => {
   const replies: Record<string, { ts: string; user: string; text: string }[]> = {};
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
