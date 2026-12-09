@@ -56,6 +56,12 @@ export class ThreadLedger {
     await this.save(threads);
   }
 
+  async forget(channel: string, rootTs: string): Promise<void> {
+    const threads = await this.read();
+    if (!threads.delete(this.key(channel, rootTs))) return;
+    await this.save(threads);
+  }
+
   async list(): Promise<LedgerThread[]> {
     return [...(await this.read()).values()];
   }

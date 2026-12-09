@@ -1,7 +1,7 @@
 import { MessengerError } from "./http.ts";
 import type { Slack } from "./slack.ts";
 import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts";
-import { type ThreadLedger, tsAfter } from "./thread-ledger.ts";
+import { type LedgerThread, type ThreadLedger, tsAfter } from "./thread-ledger.ts";
 
 export type Inbound = {
   /** `dm` and `mention` come from Socket Mode (slack-socket.ts); the rest from the poll. */
@@ -86,6 +86,40 @@ async function userTokenOnly(
   }
 }
 
+/**
+ * What `conversations.replies` answers for a thread this token can no longer read: the conversation was deleted or
+ * is out of reach (`channel_not_found`), the bot was removed from it (`not_in_channel`, seen live though not in the
+ * method's documented list), or the root message is gone (`thread_not_found`). None of these heals by waiting, so the
+ * thread leaves the ledger; a later `dori send` into it records it again. `missing_scope` is not here: it fails every
+ * thread of a kind at once, a setup fault that must stay loud.
+ */
+const UNREADABLE_THREAD = new Set(["channel_not_found", "not_in_channel", "thread_not_found"]);
+
+async function threadReplies(
+  slack: Slack,
+  ledger: ThreadLedger,
+  t: LedgerThread,
+  warn: InboundOptions["warn"],
+): Promise<readonly Msg[]> {
+  try {
+    const r = (await slack.call("conversations.replies", {
+      channel: t.channel,
+      ts: t.rootTs,
+      oldest: t.seenTs,
+      inclusive: false,
+      limit: 50,
+    })) as { messages?: readonly Msg[] };
+    return r.messages ?? [];
+  } catch (e) {
+    if (!(e instanceof MessengerError) || !UNREADABLE_THREAD.has(e.code ?? "")) throw e;
+    warn?.(
+      `slack conversations.replies: ${e.code} for thread ${t.channel} ${t.rootTs}; dropped from the ledger, other threads still read`,
+    );
+    await ledger.forget(t.channel, t.rootTs);
+    return [];
+  }
+}
+
 export const pollSlackInbound = async (
   slack: Slack,
   ledger: ThreadLedger,
@@ -130,15 +164,8 @@ export const pollSlackInbound = async (
   }
 
   for (const t of await ledger.list()) {
-    const r = (await slack.call("conversations.replies", {
-      channel: t.channel,
-      ts: t.rootTs,
-      oldest: t.seenTs,
-      inclusive: false,
-      limit: 50,
-    })) as { messages?: readonly Msg[] };
     let newest = t.seenTs;
-    for (const m of r.messages ?? []) {
+    for (const m of await threadReplies(slack, ledger, t, opts.warn)) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
       if (fromOthers(m))
