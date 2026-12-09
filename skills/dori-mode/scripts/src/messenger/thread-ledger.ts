@@ -56,10 +56,14 @@ export class ThreadLedger {
     await this.save(threads);
   }
 
-  async forget(channel: string, rootTs: string): Promise<void> {
+  /** Drops the thread only while it is still the entry the caller read: a send or reply since then keeps it. */
+  async forget(seen: LedgerThread): Promise<boolean> {
     const threads = await this.read();
-    if (!threads.delete(this.key(channel, rootTs))) return;
+    const k = this.key(seen.channel, seen.rootTs);
+    if (threads.get(k)?.seenTs !== seen.seenTs) return false;
+    threads.delete(k);
     await this.save(threads);
+    return true;
   }
 
   async list(): Promise<LedgerThread[]> {

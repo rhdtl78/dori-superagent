@@ -86,7 +86,7 @@ Arm these as persistent monitors in your own session:
 | dead panes | `dori dead-panes --loop 3` | `^(DEAD_PANE\|UNRECOGNISED_PANE)` |
 | host guard | `dori guard --loop 1` | `^HOST_GUARD` |
 | freshness | `dori freshness --loop 5` | `^(NUDGED\|POSTED\|NO-REPORT\|PENDING-REPORT\|STALE-REPORT\|STALLED\|JOURNAL-ERROR\|WORKING-WHILE-PAUSED)` |
-| Slack inbound (Slack only) | `DORI_SLACK_OWNER_ID=… dori inbound slack --loop 1`, plus `--socket` on a bot token with an app-level token | `^(INBOUND\|WARN (slack reactions\.add\|DORI_SLACK_OWNER_ID))` |
+| Slack inbound (Slack only) | `DORI_SLACK_OWNER_ID=… dori inbound slack --loop 1`, plus `--socket` on a bot token with an app-level token | `^(INBOUND\|WARN (slack reactions\.add\|slack conversations\.replies\|DORI_SLACK_OWNER_ID))` |
 | Telegram inbound (Telegram only) | `DORI_TELEGRAM_TOKEN=… DORI_TELEGRAM_OWNER_ID=… dori inbound telegram --loop 1` | `^INBOUND` |
 | presence (optional) | `dori presence slack` or `dori presence discord` | `^PRESENCE_READY` |
 

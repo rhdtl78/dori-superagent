@@ -91,7 +91,8 @@ async function userTokenOnly(
  * is out of reach (`channel_not_found`), the bot was removed from it (`not_in_channel`, seen live though not in the
  * method's documented list), or the root message is gone (`thread_not_found`). None of these heals by waiting, so the
  * thread leaves the ledger; a later `dori send` into it records it again. `missing_scope` is not here: it fails every
- * thread of a kind at once, a setup fault that must stay loud.
+ * thread of a kind at once, a setup fault that must stay loud. Only a plain HTTP 200 refusal counts: a 429 or 5xx that
+ * outlasted the retries says nothing about the thread, whatever its body names.
  */
 const UNREADABLE_THREAD = new Set(["channel_not_found", "not_in_channel", "thread_not_found"]);
 
@@ -111,11 +112,11 @@ async function threadReplies(
     })) as { messages?: readonly Msg[] };
     return r.messages ?? [];
   } catch (e) {
-    if (!(e instanceof MessengerError) || !UNREADABLE_THREAD.has(e.code ?? "")) throw e;
-    warn?.(
-      `slack conversations.replies: ${e.code} for thread ${t.channel} ${t.rootTs}; dropped from the ledger, other threads still read`,
-    );
-    await ledger.forget(t.channel, t.rootTs);
+    if (!(e instanceof MessengerError) || e.status !== 200 || !UNREADABLE_THREAD.has(e.code ?? "")) throw e;
+    if (await ledger.forget(t))
+      warn?.(
+        `slack conversations.replies: ${e.code} for thread ${t.channel} ${t.rootTs}; dropped from the ledger, other threads still read`,
+      );
     return [];
   }
 }
