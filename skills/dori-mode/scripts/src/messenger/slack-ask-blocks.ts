@@ -129,6 +129,12 @@ const controls = (spec: AskSpec): Block[] => {
   return [actions(id, "choices", pick), ...other];
 };
 
+/** The question alone, posted first: its controls are added once the message's place is recorded. */
+export const askPlaceholder = (spec: AskSpec): { readonly text: string; readonly blocks: readonly Block[] } => ({
+  text: spec.question,
+  blocks: [questionBlock(spec)],
+});
+
 export const askMessage = (spec: AskSpec): { readonly text: string; readonly blocks: readonly Block[] } => ({
   text: spec.question,
   blocks: [questionBlock(spec), ...controls(spec)],

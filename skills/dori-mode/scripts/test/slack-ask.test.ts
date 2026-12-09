@@ -155,11 +155,11 @@ test("a click on another message with the same ask id, or naming no message, set
   expect([w.lines, w.calls, w.store.outcome("a1")]).toEqual([[], [], undefined]);
 });
 
-test("a click that beats dori ask recording where its message landed is answered in the clicked message", async () => {
+test("before its place is recorded an ask has no controls, so any click claiming it settles nothing", async () => {
   const w = world({}, true);
-  await w.handle(click("dori_ask:a1:choice:2", { container: { channel_id: "D7", message_ts: "700.1" } }));
-  expect(w.lines).toEqual(['INBOUND_ANSWER a1 choice {"choice":"qa"} D7 700.1']);
-  expect(w.calls.map((c) => [c.method, c.params["channel"], c.params["ts"]])).toEqual([["chat.update", "D7", "700.1"]]);
+  await w.handle(click("dori_ask:a1:choice:2"));
+  expect(w.notes).toEqual(["dori ask: a click on a1 came from another message (D1 500.1); ignored"]);
+  expect([w.lines, w.calls, w.store.outcome("a1")]).toEqual([[], [], undefined]);
 });
 
 test("an id is reserved once, a reservation can be released, and no store path takes an id outside the allowlist", () => {

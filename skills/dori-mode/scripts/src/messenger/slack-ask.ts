@@ -154,7 +154,8 @@ export type AskDeps = {
 /**
  * Handles one `interactive` Socket Mode payload. Only an owner's click on an open ask, in the message it was posted
  * as, settles it: the line is printed once the outcome file exists, then the message is updated, so a failed
- * chat.update never loses the answer. A click that beats `dori ask` recording where its message landed is still taken.
+ * chat.update never loses the answer. `dori ask` adds the controls only after recording where the message landed, so
+ * an ask with no `posted` place has nothing to click yet.
  */
 export const answerSlackAsk =
   (deps: AskDeps) =>
@@ -171,9 +172,9 @@ export const answerSlackAsk =
     if (!ask) return deps.note(`dori ask: no stored question ${ref.id}; click ignored`);
     const { channel_id: channel, message_ts: ts, thread_ts: threadTs } = payload.container ?? {};
     if (!channel || !ts) return deps.note(`dori ask: a click on ${ref.id} names no message; ignored`);
-    if (ask.posted && (ask.posted.channel !== channel || ask.posted.ts !== ts))
+    if (ask.posted?.channel !== channel || ask.posted.ts !== ts)
       return deps.note(`dori ask: a click on ${ref.id} came from another message (${channel} ${ts}); ignored`);
-    const at: AskPlace = { channel, ts };
+    const at: AskPlace = ask.posted;
     if (deps.store.outcome(ref.id)) return deps.note(`dori ask: ${ref.id} is already settled; click ignored`);
     const answer = answerOf(ask, ref.part, action, payload);
     if (answer === undefined) return deps.note(`dori ask: ${ref.id} has no control ${ref.part}; click ignored`);

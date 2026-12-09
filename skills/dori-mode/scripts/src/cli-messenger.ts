@@ -22,14 +22,14 @@ export const messengerErrors = [MessengerError, UnsafeMessageError, Transcriptio
 
 const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)";
 
-/** The Slack client whose posts are recorded in the thread ledger, so replies in their threads reach inbound. */
-export const ledgerSlack = (stateDir: string): Slack =>
+/** The Slack client; given a state dir, its posts are recorded in the thread ledger, so replies there reach inbound. */
+export const slackClient = (ledgerDir?: string): Slack =>
   new Slack(
     fetchHttp,
     realClock,
     slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN)),
     undefined,
-    new ThreadLedger(`${stateDir}/slack-threads.json`),
+    ledgerDir === undefined ? undefined : new ThreadLedger(`${ledgerDir}/slack-threads.json`),
   );
 
 const send: Command = async ({ key, need, opt, values, config }) => {
@@ -43,7 +43,7 @@ const send: Command = async ({ key, need, opt, values, config }) => {
   if (platform === "slack") {
     const ts = present("edit");
     const threadTs = present("thread");
-    const slack = ledgerSlack(config.stateDir);
+    const slack = slackClient(config.stateDir);
     if (ts !== undefined) await slack.edit(to, ts, text);
     else console.log(`SENT ${(await slack.post(to, text, threadTs)).ts}`);
   } else if (platform === "telegram") {
@@ -190,7 +190,7 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
   if (key !== "slack") die("inbound supports slack or telegram");
   const ledger = new ThreadLedger(`${config.stateDir}/slack-threads.json`);
-  const slack = ledgerSlack(config.stateDir);
+  const slack = slackClient(config.stateDir);
   const told = new Set<string>();
   const warn = (message: string) => {
     if (!told.has(message)) console.log(`WARN ${message}`.slice(0, 300));

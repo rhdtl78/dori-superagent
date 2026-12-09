@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { withState } from "./fakes.ts";
@@ -88,13 +88,19 @@ const click = (action: string, user: string, reason?: string) => ({
   state: { values: { "dori_ask:d1:reason": { "dori_ask:d1:reason": { value: reason ?? null } } } },
 });
 
-test("an approve question is posted with its controls, stored, and a reused id is refused", async () => {
+test("an approve question is posted bare, stored with its place, then given its controls; a reused id is refused", async () => {
   const proc = dori(ASK);
   expect(await new Response(proc.stdout).text()).toBe("ASKED d1 500.1\n");
   expect(await proc.exited).toBe(0);
   const [posted] = calls("chat.postMessage");
   expect(posted).toMatchObject({ channel: "D1", text: "Deploy now?" });
-  expect(JSON.stringify(posted?.["blocks"])).toContain('"action_id":"dori_ask:d1:deny"');
+  expect(JSON.stringify(posted?.["blocks"])).not.toContain("dori_ask:d1:deny");
+  const [controls] = calls("chat.update");
+  expect(controls).toMatchObject({ channel: "D1", ts: "500.1" });
+  expect(JSON.stringify(controls?.["blocks"])).toContain('"action_id":"dori_ask:d1:deny"');
+  expect(JSON.parse(readFileSync(join(state.dir, "slack-threads.json"), "utf8"))).toEqual([
+    { channel: "D1", rootTs: "500.1", seenTs: "500.1" },
+  ]);
   expect(JSON.parse(readFileSync(join(state.dir, "asks/d1.json"), "utf8"))).toMatchObject({
     kind: "approve",
     posted: { channel: "D1", ts: "500.1" },
@@ -119,9 +125,9 @@ test("inbound --socket takes only the owner's first click; --wait prints that an
   expect(out.split("\n").filter((l) => l.startsWith("INBOUND_ANSWER"))).toEqual([
     'INBOUND_ANSWER d1 approve {"decision":"deny","reason":"not on Friday"} D1 500.1',
   ]);
-  const updates = calls("chat.update");
-  expect(updates).toHaveLength(1);
-  expect(JSON.stringify(updates[0]?.["blocks"])).toContain("Denied: not on Friday");
+  const answered = calls("chat.update").filter((u) => String(u["text"]).includes("(answered:"));
+  expect(answered).toHaveLength(1);
+  expect(JSON.stringify(answered[0]?.["blocks"])).toContain("Denied: not on Friday");
   expect(await ask.exited).toBe(0);
   expect(await answer.all()).toBe('ASKED d1 500.1\n{"decision":"deny","reason":"not on Friday"}\n');
 });
@@ -133,7 +139,22 @@ test("ask cancel ends a waiting ask with exit 3 and shows the question cancelled
   expect(await new Response(cancel.stdout).text()).toBe("CANCELLED d1\n");
   expect(await ask.exited).toBe(3);
   expect(await new Response(ask.stderr).text()).toBe("CANCELLED d1\n");
-  expect(calls("chat.update").map((u) => u["text"])).toEqual(["Deploy now? (cancelled)"]);
+  expect(calls("chat.update").map((u) => u["text"])).toEqual(["Deploy now?", "Deploy now? (cancelled)"]);
+});
+
+test("missing credentials reserve nothing, and a broken thread ledger never costs a posted ask its record", async () => {
+  const noToken = dori(ASK, { DORI_SLACK_TOKEN: "" });
+  expect(await noToken.exited).toBe(1);
+  expect(existsSync(join(state.dir, "asks/d1.json"))).toBe(false);
+  rmSync(join(state.dir, "slack-threads.json"));
+  mkdirSync(join(state.dir, "slack-threads.json"));
+  const proc = dori(ASK);
+  expect(await new Response(proc.stdout).text()).toBe("ASKED d1 500.1\n");
+  expect(await new Response(proc.stderr).text()).toContain("dori ask: thread ledger:");
+  expect(JSON.parse(readFileSync(join(state.dir, "asks/d1.json"), "utf8"))).toMatchObject({
+    posted: { channel: "D1", ts: "500.1" },
+  });
+  expect(calls("chat.postMessage")).toHaveLength(1);
 });
 
 test("a cancel whose chat.update failed is finished by running it again; a bad id never reaches the disk", async () => {
@@ -145,7 +166,11 @@ test("a cancel whose chat.update failed is finished by running it again; a bad i
   const retry = dori(["ask", "cancel", "d1"]);
   expect(await new Response(retry.stdout).text()).toBe("CANCELLED d1\n");
   expect(await retry.exited).toBe(0);
-  expect(calls("chat.update")).toHaveLength(2);
+  expect(calls("chat.update").map((u) => u["text"])).toEqual([
+    "Deploy now?",
+    "Deploy now? (cancelled)",
+    "Deploy now? (cancelled)",
+  ]);
   const bad = dori(["ask", "cancel", "../d1"]);
   expect(await bad.exited).toBe(1);
   expect(await new Response(bad.stderr).text()).toBe("not an ask id: ../d1\n");
