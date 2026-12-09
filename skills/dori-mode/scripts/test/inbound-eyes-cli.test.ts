@@ -67,10 +67,12 @@ const readUntil = async (
   let out = "";
   for await (const chunk of stream) {
     out += decoder.decode(chunk);
-    if (out.split("\n").some((l) => line.test(l))) break;
+    if (out.split("\n").some((l) => line.test(l))) {
+      proc.kill();
+      return out;
+    }
   }
-  proc.kill();
-  return out;
+  throw new Error(`the CLI closed the stream without printing ${line}:\n${out}`);
 };
 
 test("a one-shot poll prints every reply and reacts only to the owner's own messages before it exits", async () => {
