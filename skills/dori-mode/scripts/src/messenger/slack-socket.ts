@@ -71,6 +71,7 @@ export type SocketConnection = { readonly send: (data: string) => void; readonly
 export type SocketDeps = {
   /** apps.connections.open with the app-level token: a fresh wss URL for each connection. */
   readonly open: () => Promise<string>;
+  /** Frames arrive only after this returns, as WebSocket events do; an ack sent before that would be lost. */
   readonly connect: (
     url: string,
     on: { readonly message: (raw: string) => void; readonly closed: () => void },
@@ -144,7 +145,10 @@ const connection = (url: string, run: Run): Promise<boolean> =>
       if (fresh && !(i.threadTs && (await deps.ownThreads()).has(`${i.channel}:${i.threadTs}`))) deps.emit(i);
       if (frame.disconnect) end();
     };
-    signal?.addEventListener("abort", end, { once: true });
+    if (signal?.aborted) {
+      resolve(false);
+      return;
+    }
     conn = deps.connect(url, {
       message: (raw) => {
         if (ended) return;
@@ -156,8 +160,13 @@ const connection = (url: string, run: Run): Promise<boolean> =>
       },
       closed: end,
     });
-    if (ended) conn.close();
-    else watchIdle();
+    if (ended) {
+      conn.close();
+      return;
+    }
+    // Only once connect has returned: a connect that throws would leave the listener on the signal.
+    signal?.addEventListener("abort", end, { once: true });
+    watchIdle();
   });
 
 /** Keeps a Socket Mode connection open until `signal` aborts, reopening with backoff that a hello resets. */

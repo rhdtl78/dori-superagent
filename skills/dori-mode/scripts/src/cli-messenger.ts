@@ -187,7 +187,8 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   };
   const self = await slackIdentity(slack, warn);
   // On a user token the poll already reads DMs and mentions, so Socket Mode would deliver them twice.
-  if (values["socket"] && !self.selfBotId) die("--socket needs a bot token: a user token's poll already reads DMs");
+  if (values["socket"] && !self.selfBotId)
+    die("--socket needs a bot token: a user token's poll already reads DM replies and unread DMs");
   const socket = values["socket"] ? slackSocket(config.stateDir, self, warn) : undefined;
   console.log("INBOUND_READY slack");
   const poll = every(minutes, async () => {

@@ -154,3 +154,61 @@ test("an abort while a connection is open closes it and ends the run without a r
   expect(w.log).toEqual(["ready", "close:0"]);
   expect(w.live.size).toBe(0);
 });
+
+test("an abort while the socket URL is being fetched opens no connection", async () => {
+  const w = world([{ frames: [HELLO] }]);
+  let release = () => {};
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  const deps: SocketDeps = {
+    ...w.deps,
+    open: async () => {
+      await gate;
+      return w.deps.open();
+    },
+  };
+  const run = runSlackSocket(SELF, deps, w.abort.signal);
+  w.abort.abort();
+  release();
+  await run;
+  expect(w.log).toEqual([]);
+  expect(w.live.size).toBe(0);
+});
+
+test("a connect that throws is retried and leaves no abort listener on the signal", async () => {
+  const w = world([{ frames: [] }, { frames: [] }, { frames: [] }]);
+  const signal = w.abort.signal;
+  let listeners = 0;
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = (...args: Parameters<typeof add>) => {
+    listeners++;
+    add(...args);
+  };
+  signal.removeEventListener = (...args: Parameters<typeof remove>) => {
+    listeners--;
+    remove(...args);
+  };
+  // Counted at each open, before the final abort runs the leftover listeners and so removes them.
+  const atOpen: number[] = [];
+  const deps: SocketDeps = {
+    ...w.deps,
+    open: async () => {
+      atOpen.push(listeners);
+      return w.deps.open();
+    },
+    connect: () => {
+      throw new Error("bad url");
+    },
+  };
+  await runSlackSocket(SELF, deps, signal);
+  expect(atOpen).toEqual([0, 0, 0, 0]);
+  expect(listeners).toBe(0);
+  expect(w.log.filter((e) => e.startsWith("warn:"))).toEqual([
+    "warn:slack socket: bad url",
+    "warn:slack socket: bad url",
+    "warn:slack socket: bad url",
+    NO_MORE,
+  ]);
+});
