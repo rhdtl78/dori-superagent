@@ -70,9 +70,23 @@ test("an interactive envelope is acked and hands its payload over as sent; one w
   expect(readSocketFrame(JSON.stringify({ type: "interactive", envelope_id: "i2" }), SELF)).toEqual({ ack: "i2" });
 });
 
-test("an event's id rides along for redelivery checks; the line is the poll's INBOUND format", () => {
-  const raw = JSON.stringify({ type: "events_api", envelope_id: "e7", payload: { event_id: "Ev7", event: dm() } });
-  expect(readSocketFrame(raw, SELF).eventId).toBe("Ev7");
+test("a channel or group thread reply is an own-thread candidate; a top-level one or an edit is only acked", () => {
+  const reply = (fields: object) =>
+    dm({ channel: "C1", channel_type: "channel", ts: "300.5", thread_ts: "300.1", ...fields });
+  expect(readSocketFrame(envelope("e7", reply({})), SELF).inbound).toEqual({
+    source: "own-thread",
+    channel: "C1",
+    ts: "300.5",
+    threadTs: "300.1",
+    user: "U_OWNER",
+    text: "how is the server?",
+  });
+  expect(readSocketFrame(envelope("e8", reply({ channel_type: "group" })), SELF).inbound?.source).toBe("own-thread");
+  expect(readSocketFrame(envelope("e9", reply({ thread_ts: "300.5" })), SELF)).toEqual({ ack: "e9" });
+  expect(readSocketFrame(envelope("e10", reply({ subtype: "channel_join" })), SELF)).toEqual({ ack: "e10" });
+});
+
+test("the line is the poll's INBOUND format", () => {
   expect(slackInboundLine({ source: "dm", channel: "D1", ts: "100.1", user: "U_OWNER", text: 'say "hi"' })).toBe(
     'INBOUND dm D1 - 100.1 U_OWNER "say \\"hi\\""',
   );

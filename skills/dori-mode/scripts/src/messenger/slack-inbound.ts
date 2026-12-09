@@ -4,7 +4,7 @@ import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts"
 import { type LedgerThread, type ThreadLedger, tsAfter } from "./thread-ledger.ts";
 
 export type Inbound = {
-  /** `dm` and `mention` come from Socket Mode (slack-socket.ts); the rest from the poll. */
+  /** `dm` and `mention` come from Socket Mode (slack-socket.ts), `own-thread` from both; the rest from the poll. */
   readonly source: "threads-view" | "own-thread" | "unread" | "dm" | "mention";
   readonly channel: string;
   readonly ts: string;
@@ -24,12 +24,28 @@ export const slackInboundLine = (i: Inbound): string =>
  * out, instead of after the lead has reasoned about the line (#6). A reaction runs beside the inbox, never in its way:
  * one waiting out a 429 holds back no later line, no other receipt and no next poll, so callers do not await the
  * returned promise. It settles once the batch's reactions have; a failed Slack request is warned, never rethrown.
+ * Socket Mode and the poll share one announcer, so a message either one already printed (its last 500, by channel and
+ * ts) is skipped: a redelivered event, an `app_mention` beside its `message`, a reply the poll walked meanwhile.
  */
-export const announceSlackInbound =
-  (slack: Slack, ownerId: string | undefined, print: (line: string) => void, warn: (message: string) => void) =>
-  (batch: readonly Inbound[]): Promise<void> => {
+export const announceSlackInbound = (
+  slack: Slack,
+  ownerId: string | undefined,
+  print: (line: string) => void,
+  warn: (message: string) => void,
+) => {
+  const printed = new Set<string>();
+  const firstPrint = (i: Inbound): boolean => {
+    if (!i.ts) return true;
+    const key = `${i.channel}:${i.ts}`;
+    if (printed.has(key)) return false;
+    printed.add(key);
+    if (printed.size > 500) printed.delete(printed.values().next().value as string);
+    return true;
+  };
+  return (batch: readonly Inbound[]): Promise<void> => {
     const reactions: Promise<void>[] = [];
     for (const i of batch) {
+      if (!firstPrint(i)) continue;
       print(slackInboundLine(i));
       if (!ownerId || i.user !== ownerId || i.botId || !i.ts) continue;
       reactions.push(
@@ -42,6 +58,7 @@ export const announceSlackInbound =
     }
     return Promise.all(reactions).then(() => {});
   };
+};
 
 type Msg = {
   readonly ts?: string;
@@ -169,7 +186,7 @@ export const pollSlackInbound = async (
     for (const m of await threadReplies(slack, ledger, t, opts.warn)) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
-      if (fromOthers(m))
+      if (fromOthers(m) && !t.heard?.includes(m.ts))
         add({
           source: "own-thread",
           channel: t.channel,
