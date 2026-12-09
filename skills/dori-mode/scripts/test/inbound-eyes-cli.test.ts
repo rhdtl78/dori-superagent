@@ -8,23 +8,28 @@ import { withState } from "./fakes.ts";
 const cli = join(import.meta.dir, "../src/cli.ts");
 const stub = join(import.meta.dir, "slack-stub.ts");
 let state: ReturnType<typeof withState>;
+const spawned: Bun.Subprocess[] = [];
 beforeEach(() => {
   state = withState();
 });
-afterEach(() => state.done());
+afterEach(async () => {
+  for (const proc of spawned.splice(0)) {
+    proc.kill();
+    await proc.exited;
+  }
+  state.done();
+});
 
-const inbound = (flags: string[], extra: Record<string, string> = {}) => {
+const inbound = (flags: string[], extra: Record<string, string> = {}, watchesThread = true) => {
   const config = join(state.dir, "config.json");
   writeFileSync(config, JSON.stringify({ stateDir: state.dir, defaultCwd: state.dir, hooks: {} }));
-  writeFileSync(
-    join(state.dir, "slack-threads.json"),
-    JSON.stringify([{ channel: "C1", rootTs: "100.1", seenTs: "100.1" }]),
-  );
+  const threads = watchesThread ? [{ channel: "C1", rootTs: "100.1", seenTs: "100.1" }] : [];
+  writeFileSync(join(state.dir, "slack-threads.json"), JSON.stringify(threads));
   const appToken = join(state.dir, "slack-app-token");
   writeFileSync(appToken, "xapp-1-test\n");
   chmodSync(appToken, 0o600);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("DORI_")));
-  return Bun.spawn([process.execPath, "--preload", stub, cli, "inbound", "slack", ...flags], {
+  const proc = Bun.spawn([process.execPath, "--preload", stub, cli, "inbound", "slack", ...flags], {
     env: {
       ...env,
       DORI_CONFIG: config,
@@ -37,6 +42,8 @@ const inbound = (flags: string[], extra: Record<string, string> = {}) => {
     stdout: "pipe",
     stderr: "pipe",
   });
+  spawned.push(proc);
+  return proc;
 };
 
 const reactions = (): unknown[] => {
@@ -50,16 +57,19 @@ const reactions = (): unknown[] => {
     .map((r) => r.body);
 };
 
-/** Reads stdout until a line matches, then stops the process: --socket stays up for good. */
-const readUntil = async (proc: ReturnType<typeof inbound>, line: RegExp): Promise<string> => {
+/** Reads a stream until a line matches, then stops the process (--socket and --loop stay up for good; afterEach reaps it). */
+const readUntil = async (
+  proc: ReturnType<typeof inbound>,
+  stream: ReadableStream<Uint8Array>,
+  line: RegExp,
+): Promise<string> => {
   const decoder = new TextDecoder();
   let out = "";
-  for await (const chunk of proc.stdout) {
+  for await (const chunk of stream) {
     out += decoder.decode(chunk);
     if (out.split("\n").some((l) => line.test(l))) break;
   }
   proc.kill();
-  await proc.exited;
   return out;
 };
 
@@ -84,9 +94,15 @@ test("refused reactions keep every line and print one WARN for the repeated erro
   expect(out.split("\n").filter((l) => l.startsWith("WARN slack reactions.add: missing_scope;"))).toHaveLength(1);
 });
 
+test("a reaction held in a 429 backoff does not hold back the next poll", async () => {
+  const proc = inbound(["--loop", "0.0005"], { DORI_TEST_REACTIONS_429: "1" });
+  await readUntil(proc, proc.stderr, /^STUB_POLL 2$/);
+  expect(reactions()).toContainEqual({ channel: "C1", timestamp: "101.1", name: "eyes" });
+});
+
 test("--socket reacts to the owner's DM as it prints the line", async () => {
-  const proc = inbound(["--socket"], { DORI_TEST_REACTIONS_ERROR: "socket_seen" });
-  const out = await readUntil(proc, /^WARN slack reactions\.add: socket_seen;/);
+  const proc = inbound(["--socket"], { DORI_TEST_REACTIONS_ERROR: "socket_seen" }, false);
+  const out = await readUntil(proc, proc.stdout, /^WARN slack reactions\.add: socket_seen;/);
   expect(out).toContain('INBOUND dm D1 - 300.1 U_OWNER "dm"');
   expect(reactions()).toContainEqual({ channel: "D1", timestamp: "300.1", name: "eyes" });
 });

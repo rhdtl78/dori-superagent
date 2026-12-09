@@ -23,7 +23,7 @@ export const slackInboundLine = (i: Inbound): string =>
  * Prints INBOUND lines and starts the "eyes" read receipt on each of the owner's own messages the moment its line is
  * out, instead of after the lead has reasoned about the line (#6). A reaction runs beside the inbox, never in its way:
  * one waiting out a 429 holds back no later line, no other receipt and no next poll, so callers do not await the
- * returned promise. It settles once the batch's reactions have and never rejects: a failure is warned instead.
+ * returned promise. It settles once the batch's reactions have; a failed Slack request is warned, never rethrown.
  */
 export const announceSlackInbound =
   (slack: Slack, ownerId: string | undefined, print: (line: string) => void, warn: (message: string) => void) =>
