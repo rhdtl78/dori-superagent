@@ -1,0 +1,75 @@
+/** dori ask: a question with Slack controls; `dori inbound slack --socket` hears the answer. */
+import { type Command, die } from "./cli-context.ts";
+import { ledgerSlack } from "./cli-messenger.ts";
+import {
+  ASK_KINDS,
+  type AskKind,
+  type AskSpec,
+  askMessage,
+  askProblem,
+  settledMessage,
+} from "./messenger/slack-ask-blocks.ts";
+import { AskStore, waitForOutcome } from "./messenger/slack-ask.ts";
+import { iso, realClock } from "./run.ts";
+
+const isKind = (kind: string): kind is AskKind => (ASK_KINDS as readonly string[]).includes(kind);
+
+const cancel: Command = async ({ positionals, config }) => {
+  const id = positionals[1] ?? die("ask cancel needs the ask id");
+  const store = new AskStore(config.stateDir);
+  const ask = store.read(id) ?? die(`no stored question ${id}`);
+  const outcome = { cancelled: true as const, at: iso(realClock) };
+  if (!store.settle(id, outcome)) die(`${id} is already answered or cancelled`);
+  await ledgerSlack(config.stateDir).call("chat.update", {
+    channel: ask.channel,
+    ts: ask.ts,
+    ...settledMessage(ask, outcome),
+  });
+  console.log(`CANCELLED ${id}`);
+};
+
+const ask: Command = async (cli) => {
+  const { key, need, opt, strings, values, config } = cli;
+  if (key === "cancel") return await cancel(cli);
+  if (key !== "slack") die("ask needs slack or cancel");
+  const kind = need("kind");
+  if (!isKind(kind)) die(`--kind must be one of ${ASK_KINDS.join(", ")}`);
+  const spec: AskSpec = {
+    id: opt("id") || `ask-${realClock.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    kind: kind as AskKind,
+    question: need("question"),
+    options: strings("option").map((o) => o.trim()),
+    allowOther: values["allow-other"] === true,
+  };
+  const timeout = opt("timeout");
+  const timeoutS = timeout === undefined ? undefined : Number(timeout);
+  if (timeoutS !== undefined && !(timeoutS > 0)) die("--timeout must be a number of seconds above 0");
+  if (timeoutS !== undefined && values["wait"] !== true) die("--timeout is for --wait");
+  const problem = askProblem(spec);
+  if (problem) die(problem);
+  const store = new AskStore(config.stateDir);
+  if (store.read(spec.id)) die(`ask ${spec.id} already exists; pick another --id`);
+  const channel = need("to");
+  const threadTs = values["thread"] === undefined ? undefined : opt("thread") || die("--thread is empty: leave it out");
+  const posted = await ledgerSlack(config.stateDir).call("chat.postMessage", {
+    channel,
+    ...askMessage(spec),
+    ...(threadTs ? { thread_ts: threadTs } : {}),
+  });
+  const record = {
+    ...spec,
+    channel: String(posted["channel"] ?? channel),
+    ts: String(posted["ts"]),
+    threadTs,
+    askedAt: iso(realClock),
+  };
+  if (!store.create(record)) die(`ask ${spec.id} already exists; pick another --id`);
+  console.log(`ASKED ${spec.id} ${record.ts}`);
+  if (values["wait"] !== true) return;
+  const outcome = await waitForOutcome(store, spec.id, realClock, timeoutS === undefined ? undefined : timeoutS * 1000);
+  if (!outcome) die(`TIMEOUT ${spec.id}`, 2);
+  else if ("cancelled" in outcome) die(`CANCELLED ${spec.id}`, 3);
+  else console.log(JSON.stringify(outcome.answer));
+};
+
+export const askCommands: Readonly<Record<string, Command>> = { ask };

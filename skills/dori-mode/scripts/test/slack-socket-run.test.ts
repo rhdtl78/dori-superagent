@@ -64,6 +64,7 @@ const world = (scripts: Script[], ownThreads: SocketDeps["ownThreads"] = async (
     },
     ready: () => note("ready"),
     emit: (i) => note(`emit:${i.source}:${i.ts}`),
+    interact: async (payload) => note(`interact:${(payload as { action?: string }).action}`),
     warn: (m) => note(`warn:${m}`),
   };
   return { deps, abort, log, logged, live, idle };
@@ -124,6 +125,19 @@ test("an event Slack redelivers under a new envelope is acked again but printed 
   await runSlackSocket(SELF, w.deps, w.abort.signal);
   expect(w.log.filter((e) => e.startsWith("ack:"))).toEqual(["ack:e1", "ack:e9"]);
   expect(w.log.filter((e) => e.startsWith("emit:"))).toEqual(["emit:dm:100.1"]);
+});
+
+test("an interactive envelope is acked on arrival and its payload handed over once per delivery, in order", async () => {
+  const click = (envelopeId: string, action: string) =>
+    JSON.stringify({ type: "interactive", envelope_id: envelopeId, payload: { type: "block_actions", action } });
+  const w = world([{ frames: [HELLO, click("i1", "a"), dm("e1", "Ev1"), click("i2", "b")], close: true }]);
+  await runSlackSocket(SELF, w.deps, w.abort.signal);
+  expect(w.log.slice(0, 4)).toEqual(["ack:i1", "ack:e1", "ack:i2", "close:0"]);
+  expect(w.log.filter((e) => e.startsWith("interact:") || e.startsWith("emit:"))).toEqual([
+    "interact:a",
+    "emit:dm:100.1",
+    "interact:b",
+  ]);
 });
 
 test("every frame restarts the idle timer; IDLE_MS of quiet closes the connection and leaves no timer", async () => {

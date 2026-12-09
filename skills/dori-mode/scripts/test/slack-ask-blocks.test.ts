@@ -1,0 +1,102 @@
+import { expect, test } from "bun:test";
+
+import {
+  type AskSpec,
+  askMessage,
+  askProblem,
+  parseAskActionId,
+  settledMessage,
+} from "../src/messenger/slack-ask-blocks.ts";
+
+// #8: each question kind the omo TUI asks becomes Slack controls whose ids carry the ask id.
+const spec = (fields: Partial<AskSpec> = {}): AskSpec => ({
+  id: "a1",
+  kind: "choice",
+  question: "Which branch?",
+  options: ["main", "dev"],
+  allowOther: false,
+  ...fields,
+});
+type Block = { type: string; block_id?: string; optional?: boolean; elements?: Element[]; element?: Element };
+type Element = { type: string; action_id?: string; style?: string; options?: unknown[]; text?: { text: string } };
+const blocks = (s: AskSpec) => askMessage(s).blocks as Block[];
+const controls = (s: AskSpec) =>
+  blocks(s).flatMap((b) =>
+    [...(b.elements ?? []), ...(b.element ? [b.element] : [])].map((e) => [e.type, e.action_id]),
+  );
+
+test("a choice of up to 5 is a row of buttons, more is one static_select; the question leads", () => {
+  const few = blocks(spec());
+  expect(few[0]).toMatchObject({ type: "section", text: { type: "mrkdwn", text: "Which branch?" } });
+  expect(controls(spec())).toEqual([
+    ["button", "dori_ask:a1:choice:0"],
+    ["button", "dori_ask:a1:choice:1"],
+  ]);
+  const six = spec({ options: ["a", "b", "c", "d", "e", "f"] });
+  expect(controls(six)).toEqual([["static_select", "dori_ask:a1:select"]]);
+  expect((blocks(six)[1]?.elements?.[0]?.options ?? []).length).toBe(6);
+});
+
+test("--allow-other adds an optional text input and a Send other button under the choices", () => {
+  expect(controls(spec({ allowOther: true }))).toEqual([
+    ["button", "dori_ask:a1:choice:0"],
+    ["button", "dori_ask:a1:choice:1"],
+    ["plain_text_input", "dori_ask:a1:other"],
+    ["button", "dori_ask:a1:other"],
+  ]);
+  expect(blocks(spec({ allowOther: true }))[2]).toMatchObject({ type: "input", optional: true });
+});
+
+test("multi is checkboxes plus Submit, text an input plus Submit, approve Approve and Deny with an optional reason", () => {
+  expect(controls(spec({ kind: "multi", options: ["x", "y", "z"] }))).toEqual([
+    ["checkboxes", "dori_ask:a1:checks"],
+    ["button", "dori_ask:a1:submit"],
+  ]);
+  expect(controls(spec({ kind: "text", options: [] }))).toEqual([
+    ["plain_text_input", "dori_ask:a1:text"],
+    ["button", "dori_ask:a1:submit"],
+  ]);
+  const approve = blocks(spec({ kind: "approve", options: [] }));
+  expect(approve[1]).toMatchObject({ type: "input", optional: true, block_id: "dori_ask:a1:reason" });
+  expect(approve[2]?.elements?.map((e) => [e.action_id, e.style])).toEqual([
+    ["dori_ask:a1:approve", "primary"],
+    ["dori_ask:a1:deny", "danger"],
+  ]);
+});
+
+test("a question Slack cannot show, or one whose options do not fit its kind, is refused before posting", () => {
+  expect(askProblem(spec())).toBeUndefined();
+  expect(askProblem(spec({ kind: "multi", options: ["only"] }))).toBeUndefined();
+  for (const bad of [
+    spec({ id: "a:1" }),
+    spec({ question: "  " }),
+    spec({ options: ["one"] }),
+    spec({ options: ["same", "same"] }),
+    spec({ options: ["ok", "x".repeat(76)] }),
+    spec({ kind: "multi", options: Array.from({ length: 11 }, (_, i) => `o${i}`) }),
+    spec({ kind: "text" }),
+    spec({ kind: "approve", options: [], allowOther: true }),
+  ])
+    expect(askProblem(bad)).toBeString();
+});
+
+test("only a dori_ask action id with a safe ask id maps back to an ask", () => {
+  expect(parseAskActionId("dori_ask:a1:choice:3")).toEqual({ id: "a1", part: "choice:3" });
+  for (const other of ["dori_ask:a1", "other:a1:submit", "dori_ask:../x:submit", "dori_ask::submit"])
+    expect(parseAskActionId(other)).toBeUndefined();
+});
+
+test("the answered message keeps the question, drops every control and shows the answer literally with who and when", () => {
+  const at = "2026-12-09T08:00:00.000Z";
+  const msg = settledMessage(spec(), { answer: { text: "<!channel> & go" }, user: "U_OWNER", at });
+  const shown = msg.blocks as Block[];
+  expect(shown.map((b) => b.type)).toEqual(["section", "section", "context"]);
+  expect(JSON.stringify(shown)).not.toContain("dori_ask:a1:choice");
+  expect(shown[1]).toMatchObject({ text: { text: "*Answered:* &lt;!channel&gt; &amp; go" } });
+  expect(JSON.stringify(shown[2])).toContain(`<@U_OWNER> · <!date^${Date.parse(at) / 1000}^`);
+  const approve = { decision: "deny" as const, reason: "too risky" };
+  expect(settledMessage(spec(), { answer: approve, user: "U_OWNER", at }).text).toBe(
+    "Which branch? (answered: Denied: too risky)",
+  );
+  expect(settledMessage(spec(), { cancelled: true, at }).text).toBe("Which branch? (cancelled)");
+});

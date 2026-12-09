@@ -57,6 +57,7 @@ The CLI is a thin layer over typed modules you can import in your own scripts:
 | `src/messenger/voice.ts` | `transcribe`: voice note to text through your hook |
 | `src/messenger/thread-ledger.ts` | `ThreadLedger`: every thread the Dori posts in, persisted; given to `Slack`, it records each `chat.postMessage` (also raw `call`s) |
 | `src/messenger/slack-inbound.ts` | `pollSlackInbound`: threads view, the ledger's threads and unread counts, deduplicated, own messages filtered |
+| `src/messenger/slack-ask.ts` | `dori ask` state (`asks/<id>.json`, the once-only outcome file) and `answerSlackAsk`, which turns an owner's click into `INBOUND_ANSWER`; `slack-ask-blocks.ts` builds the Block Kit for each kind |
 | `src/messenger/telegram-inbound.ts` | `pollTelegramInbound`: owner-gated `getUpdates` long-poll, persisted offset, DMs and the group gate |
 | `src/messenger/slack-presence.ts` | `slackPresence`: hold a user account active |
 | `src/routing.ts` | `canLaunch`, `idleLaneFor`: the routing checks |
@@ -188,6 +189,28 @@ A bot token is refused the threads view and the unread counts (`not_allowed_toke
 - `mention`: an @mention of the Dori in a channel.
 
 Every envelope is acked on arrival, before any earlier frame's work, and an event Slack redelivers (a missed ack) is printed once: the last 500 event ids are kept across connections. The same identity filter applies, and a reply in a thread the Dori posted in is left to `own-thread`, so nothing arrives twice. A `disconnect`, a close or an error reopens the socket with backoff (1 s doubling to 60 s, reset by a `hello`), and 10 minutes with no frame reopens it, since a half-open connection never closes. With `--socket` the command stays up even without `--loop`. It needs a bot token (a user token's poll already reads DMs) and a Slack app with Socket Mode on, the bot events `message.im`, `message.mpim` and `app_mention`, and their Bot Token Scopes `im:history`, `mpim:history` and `app_mentions:read` (reinstall the app after adding them; without them Slack sends no events).
+
+With Interactivity on, `--socket` also hears the controls `dori ask slack` posts. Each `interactive` envelope is acked like any other; a click from anyone but `DORI_SLACK_OWNER_ID` (or any click while it is unset) is ignored with a `dori ask: ignored ...` line on stderr. The owner's first answer to an open ask prints one line and turns the question into its answered state (`chat.update`: controls gone, the answer, who and when shown):
+
+```
+INBOUND_ANSWER <id> <kind> <json answer> <channel> <ts>
+```
+
+The JSON is one line: `{"choice":"..."}` (`"other":true` added for a typed other answer), `{"choices":[...]}` in option order, `{"text":"..."}`, or `{"decision":"approve"|"deny","reason":"..."}` (`reason` is `""` when none was typed). An answer is recorded once, by creating `<stateDir>/asks/<id>.outcome.json`: a double click, a redelivered envelope, or a click after `dori ask cancel` prints nothing more (stderr says it is already settled). A Submit with no box ticked or no text gets an ephemeral hint (`chat.postEphemeral`) and the ask stays open. A failed `chat.update` is a `WARN slack socket: ...` line; the answer is already recorded and printed. The lead's `^INBOUND` filter already matches these lines.
+
+### `dori ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other] [--thread TS] [--id ID] [--wait [--timeout S]]`
+Posts a question with real controls, the kinds the omo TUI asks, and prints `ASKED <id> <ts>`:
+- `choice`: 2 to 100 `--option` values, one button each up to 5, else one dropdown. `--allow-other` adds an optional text box and a **Send other** button.
+- `multi`: 1 to 10 `--option` values as checkboxes, then **Submit**.
+- `text`: a text box, then **Submit**.
+- `approve`: **Approve** and **Deny**, with an optional reason box.
+
+Labels are 1 to 75 characters and distinct; the question is Slack mrkdwn up to 3000 characters. `--id` (letters, digits, `-`, `_`) defaults to a fresh one and is refused if already used. The question is stored in `<stateDir>/asks/<id>.json`, and the message's thread is recorded like any `dori send`, so replies under it still reach inbound. The answer arrives as an `INBOUND_ANSWER` line from `dori inbound slack --socket` (see above), which must be running for anyone to answer.
+
+`--wait` blocks until the ask is settled and then prints the answer JSON on stdout (exit 0), so a lane or script can ask synchronously. A cancelled ask prints `CANCELLED <id>` on stderr and exits 3; `--timeout S` gives up after S seconds with `TIMEOUT <id>` on stderr and exit 2, leaving the ask open.
+
+### `dori ask cancel <id>`
+Settles an open ask as cancelled, shows the question cancelled in Slack (controls removed) and prints `CANCELLED <id>`. An ask already answered or cancelled is refused (exit 1).
 
 ### `dori inbound telegram [--loop MIN]`
 Prints `INBOUND <source> <chat> <thread> <update-id> mid=<message_id> <from> <text>[ file=<kind>:<file_id>]`, keeping Slack's field order — `source` is `dm`, `topic`, `edit:dm` or `edit:topic`. `mid=<message_id>` is always present (never optional, so later fields never shift; `-` when unknown) and names the Telegram message behind the line: a new message and the edits that replace it share the same `mid=`, so a consumer can pair an edit with the original line. A media message appends ` file=<kind>:<file_id>` (voice, audio, video, video_note, animation, document, photo); the line carries the `file_id`, which a caller can pass to Telegram's `getFile`. Live-location shares arrive as a stream of edits carrying only coordinates — those are dropped, not one line each. The corrupt-offset WARN prints to stdout, like every other inbound WARN. Without `--loop` the command is exactly one poll and returns, productive or not. Long-polls `getUpdates`:

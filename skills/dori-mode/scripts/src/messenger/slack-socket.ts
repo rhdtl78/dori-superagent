@@ -26,10 +26,14 @@ type Envelope = {
   readonly payload?: { readonly event_id?: string; readonly event?: SocketEvent };
 };
 
+/** A button, select or Submit pressed in a message (`dori ask`): the payload goes to `SocketDeps.interact` as sent. */
+type Interactive = { readonly type: "interactive"; readonly envelope_id?: string; readonly payload?: unknown };
+
 export type SocketFrame = {
   readonly ack?: string;
   readonly inbound?: Inbound;
   readonly eventId?: string;
+  readonly interactive?: unknown;
   readonly hello?: true;
   readonly disconnect?: true;
 };
@@ -56,6 +60,10 @@ export const readSocketFrame = (raw: string, self: SlackIdentity): SocketFrame =
   const env = parsed as Envelope;
   if (env.type === "hello") return { hello: true };
   if (env.type === "disconnect") return { disconnect: true };
+  if (env.type === "interactive") {
+    const { envelope_id, payload } = parsed as Interactive;
+    return { ...(envelope_id ? { ack: envelope_id } : {}), ...(payload !== undefined ? { interactive: payload } : {}) };
+  }
   const event = env.type === "events_api" ? env.payload?.event : undefined;
   const inbound = event ? inboundOf(event, self) : undefined;
   const eventId = inbound ? env.payload?.event_id : undefined;
@@ -83,6 +91,8 @@ export type SocketDeps = {
   /** Told once, on the first hello, so a reconnect does not wake a watcher. */
   readonly ready: () => void;
   readonly emit: (inbound: Inbound) => void;
+  /** Each interactive payload, in arrival order; the next frame's work waits for it, its ack never does. */
+  readonly interact: (payload: unknown) => Promise<void>;
   readonly warn: (message: string) => void;
 };
 
@@ -143,6 +153,7 @@ const connection = (url: string, run: Run): Promise<boolean> =>
       const i = frame.inbound;
       const fresh = i !== undefined && run.firstSight(frame.eventId ?? `${i.source}:${i.channel}:${i.ts}`);
       if (fresh && !(i.threadTs && (await deps.ownThreads()).has(`${i.channel}:${i.threadTs}`))) deps.emit(i);
+      if (frame.interactive !== undefined) await deps.interact(frame.interactive);
       if (frame.disconnect) end();
     };
     if (signal?.aborted) {

@@ -61,6 +61,15 @@ test("hello and disconnect are told apart; a frame that is not a JSON object ask
   for (const raw of ["not json", "null", "42"]) expect(readSocketFrame(raw, SELF)).toEqual({});
 });
 
+test("an interactive envelope is acked and hands its payload over as sent; one with no payload is only acked", () => {
+  const payload = { type: "block_actions", user: { id: "U_OWNER" }, actions: [{ action_id: "dori_ask:a1:approve" }] };
+  expect(readSocketFrame(JSON.stringify({ type: "interactive", envelope_id: "i1", payload }), SELF)).toEqual({
+    ack: "i1",
+    interactive: payload,
+  });
+  expect(readSocketFrame(JSON.stringify({ type: "interactive", envelope_id: "i2" }), SELF)).toEqual({ ack: "i2" });
+});
+
 test("an event's id rides along for redelivery checks; the line is the poll's INBOUND format", () => {
   const raw = JSON.stringify({ type: "events_api", envelope_id: "e7", payload: { event_id: "Ev7", event: dm() } });
   expect(readSocketFrame(raw, SELF).eventId).toBe("Ev7");

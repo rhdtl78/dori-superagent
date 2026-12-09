@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 
+import { askCommands } from "./cli-ask.ts";
 import { type Command, die, makeCli } from "./cli-context.ts";
 import { journalCommands, journalErrors } from "./cli-journal.ts";
 import { laneCommands } from "./cli-lanes.ts";
@@ -52,6 +53,10 @@ const USAGE = `dori <command> [options]
   can-launch                           exit 0 if the host has room for a new lane, else print why and exit 4
   send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID]
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
+  ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other]
+            [--thread TS] [--id ID] [--wait [--timeout S]]
+                                       post a question with Slack controls, print ASKED <id> <ts> (--wait: then the answer JSON)
+  ask cancel <id>                      cancel an open question and show it cancelled in Slack
   presence <slack|discord>             keep the account shown as online until stopped
   transcribe <audio-file>              run hooks.transcribe and print the text
   inbound slack|telegram [--loop MIN] [--socket]
@@ -102,6 +107,12 @@ const flags = parseArgs({
     source: { type: "string" },
     open: { type: "boolean" },
     socket: { type: "boolean" },
+    question: { type: "string" },
+    option: { type: "string", multiple: true },
+    "allow-other": { type: "boolean" },
+    id: { type: "string" },
+    wait: { type: "boolean" },
+    timeout: { type: "string" },
   },
 });
 
@@ -110,6 +121,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...laneCommands,
   ...opsCommands,
   ...messengerCommands,
+  ...askCommands,
 };
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
 
