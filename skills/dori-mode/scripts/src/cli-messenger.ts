@@ -172,7 +172,6 @@ const slackSocket = (
       return () => clearTimeout(timer);
     },
     ready: () => console.log("INBOUND_READY slack socket"),
-    // Not awaited: the socket keeps acking while a reaction waits out a 429; announce never rejects.
     emit: (i) => void announce([i]),
     warn,
   });
@@ -197,10 +196,15 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
     die("--socket needs a bot token: a user token's poll already reads DM replies and unread DMs");
   const ownerId = process.env["DORI_SLACK_OWNER_ID"] || undefined;
   if (!ownerId) warn("DORI_SLACK_OWNER_ID is not set; inbound adds no eyes read receipt");
+  else if (ownerId === self.selfUserId)
+    warn(
+      "DORI_SLACK_OWNER_ID is this token's own user, skipped as the Dori's own: no line, no eyes; use another account",
+    );
   const announce = announceSlackInbound(slack, ownerId, (line) => console.log(line), warn);
   const socket = values["socket"] ? slackSocket(config.stateDir, self, announce, warn) : undefined;
   console.log("INBOUND_READY slack");
-  const poll = every(minutes, async () => announce(await pollSlackInbound(slack, ledger, { ...self, warn })));
+  // Reactions are not awaited, so none delays the next poll; the process still lives until they land.
+  const poll = every(minutes, async () => void announce(await pollSlackInbound(slack, ledger, { ...self, warn })));
   await Promise.all([poll, socket]);
 };
 

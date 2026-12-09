@@ -104,6 +104,7 @@ test("missing users:read warns once and still routes other agents while dropping
       threadTs: root.ts,
       ts: "2002.1",
       user: "U_AGENT",
+      botId: "B_OTHER",
       text: "agent reply",
     },
   ]);

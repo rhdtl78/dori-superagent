@@ -10,6 +10,8 @@ export type Inbound = {
   readonly ts: string;
   readonly threadTs?: string | undefined;
   readonly user?: string | undefined;
+  /** Set when an app posted it, even under a person's user ID: such a message is not the owner typing. */
+  readonly botId?: string | undefined;
   readonly text?: string | undefined;
 };
 
@@ -18,22 +20,27 @@ export const slackInboundLine = (i: Inbound): string =>
   `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
 
 /**
- * Prints a batch's INBOUND lines, then puts the "eyes" read receipt on each of the owner's messages, so it lands within
- * a second instead of after the lead has reasoned about the line. Every line is out before the first reaction, so a
- * rate-limited reaction never holds a line back. A failed reaction is warned and never thrown: the line is the inbox.
+ * Prints INBOUND lines and starts the "eyes" read receipt on each of the owner's own messages the moment its line is
+ * out, instead of after the lead has reasoned about the line (#6). A reaction runs beside the inbox, never in its way:
+ * one waiting out a 429 holds back no later line, no other receipt and no next poll, so callers do not await the
+ * returned promise. It settles once the batch's reactions have and never rejects: a failure is warned instead.
  */
 export const announceSlackInbound =
   (slack: Slack, ownerId: string | undefined, print: (line: string) => void, warn: (message: string) => void) =>
-  async (batch: readonly Inbound[]): Promise<void> => {
-    for (const i of batch) print(slackInboundLine(i));
+  (batch: readonly Inbound[]): Promise<void> => {
+    const reactions: Promise<void>[] = [];
     for (const i of batch) {
-      if (!ownerId || i.user !== ownerId || !i.ts) continue;
-      await slack
-        .react(i.channel, i.ts, "eyes")
-        .catch((e: unknown) =>
-          warn(`${e instanceof Error ? e.message : String(e)}; no eyes read receipt, the lead adds it by hand`),
-        );
+      print(slackInboundLine(i));
+      if (!ownerId || i.user !== ownerId || i.botId || !i.ts) continue;
+      reactions.push(
+        slack.react(i.channel, i.ts, "eyes").catch((e: unknown) => {
+          const reason =
+            e instanceof MessengerError ? e.code || String(e.status) : e instanceof Error ? e.message : String(e);
+          warn(`slack reactions.add: ${reason}; no eyes read receipt, the lead adds it by hand`);
+        }),
+      );
     }
+    return Promise.all(reactions).then(() => {});
   };
 
 type Msg = {
@@ -109,7 +116,15 @@ export const pollSlackInbound = async (
     if (!channel) continue;
     for (const m of t.unread_replies ?? []) {
       if (!m.ts || !fromOthers(m)) continue;
-      add({ source: "threads-view", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
+      add({
+        source: "threads-view",
+        channel,
+        ts: m.ts,
+        threadTs: m.thread_ts,
+        user: m.user,
+        botId: m.bot_id,
+        text: m.text,
+      });
       if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
     }
   }
@@ -127,7 +142,15 @@ export const pollSlackInbound = async (
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
       if (fromOthers(m))
-        add({ source: "own-thread", channel: t.channel, ts: m.ts, threadTs: t.rootTs, user: m.user, text: m.text });
+        add({
+          source: "own-thread",
+          channel: t.channel,
+          ts: m.ts,
+          threadTs: t.rootTs,
+          user: m.user,
+          botId: m.bot_id,
+          text: m.text,
+        });
     }
     if (newest !== t.seenTs) await ledger.markSeen(t.channel, t.rootTs, newest);
   }
