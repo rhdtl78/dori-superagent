@@ -12,20 +12,21 @@ beforeEach(() => {
 });
 afterEach(() => state.done());
 
-const world = (spec: Partial<AskSpec> & Partial<AskRecord> = {}) => {
+const world = (spec: Partial<AskSpec> & Partial<AskRecord> = {}, unposted = false) => {
   const store = new AskStore(state.dir);
-  const ask: AskRecord = {
+  const base: AskRecord = {
     id: "a1",
     kind: "choice",
     question: "Which branch?",
     options: ["main", "dev", "qa"],
     allowOther: false,
-    channel: "D1",
-    ts: "500.1",
+    posted: { channel: "D1", ts: "500.1" },
     askedAt: "2026-12-09T07:59:00.000Z",
     ...spec,
   };
-  store.create(ask);
+  const { posted: _, ...reserved } = base;
+  const ask: AskRecord = unposted ? reserved : base;
+  store.reserve(ask);
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const lines: string[] = [];
   const notes: string[] = [];
@@ -47,6 +48,7 @@ const world = (spec: Partial<AskSpec> & Partial<AskRecord> = {}) => {
 const click = (actionId: string, fields: object = {}, user = "U_OWNER") => ({
   type: "block_actions",
   user: { id: user },
+  container: { type: "message", channel_id: "D1", message_ts: "500.1" },
   actions: [{ action_id: actionId }],
   ...fields,
 });
@@ -142,12 +144,41 @@ test("a click on an unknown ask or a control the ask does not have settles nothi
   expect(w.store.outcome("a1")).toBeUndefined();
 });
 
+test("a click on another message with the same ask id, or naming no message, settles nothing", async () => {
+  const w = world();
+  await w.handle(click("dori_ask:a1:choice:0", { container: { channel_id: "D1", message_ts: "999.9" } }));
+  await w.handle(click("dori_ask:a1:choice:0", { container: undefined }));
+  expect(w.notes).toEqual([
+    "dori ask: a click on a1 came from another message (D1 999.9); ignored",
+    "dori ask: a click on a1 names no message; ignored",
+  ]);
+  expect([w.lines, w.calls, w.store.outcome("a1")]).toEqual([[], [], undefined]);
+});
+
+test("a click that beats dori ask recording where its message landed is answered in the clicked message", async () => {
+  const w = world({}, true);
+  await w.handle(click("dori_ask:a1:choice:2", { container: { channel_id: "D7", message_ts: "700.1" } }));
+  expect(w.lines).toEqual(['INBOUND_ANSWER a1 choice {"choice":"qa"} D7 700.1']);
+  expect(w.calls.map((c) => [c.method, c.params["channel"], c.params["ts"]])).toEqual([["chat.update", "D7", "700.1"]]);
+});
+
+test("an id is reserved once, a reservation can be released, and no store path takes an id outside the allowlist", () => {
+  const w = world();
+  expect(w.store.reserve(w.ask)).toBe(false);
+  w.store.release("a1");
+  expect(w.store.read("a1")).toBeUndefined();
+  expect(w.store.reserve(w.ask)).toBe(true);
+  for (const bad of ["../x", "a/b", ""]) {
+    expect(() => w.store.read(bad)).toThrow("not an ask id");
+    expect(() => w.store.settle(bad, { cancelled: true, at: "t" })).toThrow("not an ask id");
+  }
+});
+
 test("the outcome is created once: a cancel after an answer, or a second answer, is refused", () => {
   const w = world();
   expect(w.store.settle("a1", { answer: { choice: "main" }, user: "U_OWNER", at: "t" })).toBe(true);
   expect(w.store.settle("a1", { cancelled: true, at: "t2" })).toBe(false);
   expect(w.store.outcome("a1")).toEqual({ answer: { choice: "main" }, user: "U_OWNER", at: "t" });
-  expect(w.store.create(w.ask)).toBe(false);
 });
 
 test("waiting returns the outcome as soon as it is written, and undefined at the timeout", async () => {

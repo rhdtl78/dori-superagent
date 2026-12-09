@@ -13,11 +13,12 @@ export type AskSpec = {
   readonly options: readonly string[];
   readonly allowOther: boolean;
 };
+export type AskPlace = { readonly channel: string; readonly ts: string };
+/** Stored before the message is posted, so the id is taken once; `posted` is where Slack put the message. */
 export type AskRecord = AskSpec & {
-  readonly channel: string;
-  readonly ts: string;
   readonly threadTs?: string | undefined;
   readonly askedAt: string;
+  readonly posted?: AskPlace;
 };
 
 export type AskAnswer =
@@ -41,6 +42,7 @@ const MAX_QUESTION = 3000;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const askActionId = (id: string, part: string): string => `${PREFIX}:${id}:${part}`;
+export const isAskId = (id: string): boolean => ID.test(id);
 
 export const parseAskActionId = (actionId: string): { readonly id: string; readonly part: string } | undefined => {
   const [prefix, id, ...part] = actionId.split(":");

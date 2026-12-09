@@ -83,6 +83,7 @@ const ASK = ["ask", "slack", "--to", "D1", "--kind", "approve", "--question", "D
 const click = (action: string, user: string, reason?: string) => ({
   type: "block_actions",
   user: { id: user },
+  container: { type: "message", channel_id: "D1", message_ts: "500.1" },
   actions: [{ action_id: `dori_ask:d1:${action}` }],
   state: { values: { "dori_ask:d1:reason": { "dori_ask:d1:reason": { value: reason ?? null } } } },
 });
@@ -96,7 +97,7 @@ test("an approve question is posted with its controls, stored, and a reused id i
   expect(JSON.stringify(posted?.["blocks"])).toContain('"action_id":"dori_ask:d1:deny"');
   expect(JSON.parse(readFileSync(join(state.dir, "asks/d1.json"), "utf8"))).toMatchObject({
     kind: "approve",
-    ts: "500.1",
+    posted: { channel: "D1", ts: "500.1" },
   });
   const again = dori(ASK);
   expect(await again.exited).toBe(1);
@@ -133,6 +134,19 @@ test("ask cancel ends a waiting ask with exit 3 and shows the question cancelled
   expect(await ask.exited).toBe(3);
   expect(await new Response(ask.stderr).text()).toBe("CANCELLED d1\n");
   expect(calls("chat.update").map((u) => u["text"])).toEqual(["Deploy now? (cancelled)"]);
-  const twice = dori(["ask", "cancel", "d1"]);
-  expect(await twice.exited).toBe(1);
+});
+
+test("a cancel whose chat.update failed is finished by running it again; a bad id never reaches the disk", async () => {
+  expect(await dori(ASK).exited).toBe(0);
+  const failed = dori(["ask", "cancel", "d1"], { DORI_TEST_UPDATE_ERROR: "message_not_found" });
+  expect(await failed.exited).toBe(1);
+  expect(await new Response(failed.stderr).text()).toContain("message_not_found");
+  expect(JSON.parse(readFileSync(join(state.dir, "asks/d1.outcome.json"), "utf8"))).toMatchObject({ cancelled: true });
+  const retry = dori(["ask", "cancel", "d1"]);
+  expect(await new Response(retry.stdout).text()).toBe("CANCELLED d1\n");
+  expect(await retry.exited).toBe(0);
+  expect(calls("chat.update")).toHaveLength(2);
+  const bad = dori(["ask", "cancel", "../d1"]);
+  expect(await bad.exited).toBe(1);
+  expect(await new Response(bad.stderr).text()).toBe("not an ask id: ../d1\n");
 });

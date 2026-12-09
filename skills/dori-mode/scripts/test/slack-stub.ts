@@ -6,6 +6,7 @@ import { appendFileSync } from "node:fs";
 // reactions.add answer that error; $DORI_TEST_REACTIONS_429 makes the first one a 429 with a 30 s Retry-After.
 // "STUB_POLL <n>" goes to stderr from the second poll on. $DORI_TEST_SOCKET_CLICKS, a JSON array of block_actions
 // payloads, is pushed as interactive envelopes after the DM; chat.postMessage answers ts 500.1 in the asked channel.
+// $DORI_TEST_UPDATE_ERROR makes chat.update answer that error.
 const log = process.env["DORI_TEST_FETCH_LOG"] ?? "";
 const refusal = process.env["DORI_TEST_REACTIONS_ERROR"];
 let limited = process.env["DORI_TEST_REACTIONS_429"] !== undefined;
@@ -62,6 +63,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     });
   }
   if (method === "chat.postMessage") return answer({ ok: true, channel: body.channel, ts: "500.1" });
+  const updateError = process.env["DORI_TEST_UPDATE_ERROR"];
+  if (method === "chat.update" && updateError) return answer({ ok: false, error: updateError });
   if (method === "chat.update" || method === "chat.postEphemeral") return answer({ ok: true });
   if (method === "reactions.add") {
     if (limited) {

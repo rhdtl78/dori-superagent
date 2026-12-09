@@ -1,18 +1,21 @@
 /**
  * `dori ask` state and answers. A question is `asks/<id>.json` in the state dir; its outcome (answer or cancel) is
  * `asks/<id>.outcome.json`, created once by a hard link, so a double click, a redelivered envelope or a cancel racing
- * an answer settles it exactly once, across processes too. `--wait` and the inbound watch meet at that file.
+ * an answer settles it exactly once, across processes too. `--wait` and the inbound watch meet at that file. The
+ * question file is reserved the same way before the message is posted, so two asks never share an id.
  */
-import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Clock, iso } from "../run.ts";
 import {
   type AskAnswer,
   type AskOutcome,
+  type AskPlace,
   type AskRecord,
   askActionId,
   EMPTY_HINT,
+  isAskId,
   parseAskActionId,
   settledMessage,
 } from "./slack-ask-blocks.ts";
@@ -51,11 +54,27 @@ export class AskStore {
   }
 
   private file(id: string, suffix: string): string {
+    if (!isAskId(id)) throw new Error(`not an ask id: ${JSON.stringify(id)}`);
     return join(this.dir, `${id}${suffix}`);
   }
 
-  create(ask: AskRecord): boolean {
+  reserve(ask: AskRecord): boolean {
     return createOnce(this.file(ask.id, ".json"), ask);
+  }
+
+  /** Records where the reserved question was posted; replaced whole by rename, so a reader never sees half. */
+  markPosted(id: string, posted: AskPlace): void {
+    const file = this.file(id, ".json");
+    const ask = readJson<AskRecord>(file);
+    if (!ask) throw new Error(`ask ${id} is not reserved`);
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ ...ask, posted }, null, 1));
+    renameSync(tmp, file);
+  }
+
+  /** Frees a reservation whose message never got posted. */
+  release(id: string): void {
+    rmSync(this.file(id, ".json"), { force: true });
   }
 
   read(id: string): AskRecord | undefined {
@@ -79,6 +98,7 @@ type Action = { readonly action_id?: string; readonly selected_option?: { readon
 type BlockActions = {
   readonly type?: string;
   readonly user?: { readonly id?: string };
+  readonly container?: { readonly channel_id?: string; readonly message_ts?: string; readonly thread_ts?: string };
   readonly actions?: readonly Action[];
   readonly state?: { readonly values?: Readonly<Record<string, Readonly<Record<string, StateValue>>>> };
 };
@@ -119,8 +139,8 @@ const answerOf = (
   return picked.length ? { choices: picked.map((i) => ask.options[i] as string) } : "empty";
 };
 
-export const askAnswerLine = (ask: AskRecord, answer: AskAnswer): string =>
-  `INBOUND_ANSWER ${ask.id} ${ask.kind} ${JSON.stringify(answer)} ${ask.channel} ${ask.ts}`;
+export const askAnswerLine = (ask: AskRecord, at: AskPlace, answer: AskAnswer): string =>
+  `INBOUND_ANSWER ${ask.id} ${ask.kind} ${JSON.stringify(answer)} ${at.channel} ${at.ts}`;
 
 export type AskDeps = {
   readonly slack: Pick<Slack, "call">;
@@ -132,8 +152,9 @@ export type AskDeps = {
 };
 
 /**
- * Handles one `interactive` Socket Mode payload. Only an owner's click on an open ask settles it: the line is printed
- * once the outcome file exists, then the message is updated, so a failed chat.update never loses the answer.
+ * Handles one `interactive` Socket Mode payload. Only an owner's click on an open ask, in the message it was posted
+ * as, settles it: the line is printed once the outcome file exists, then the message is updated, so a failed
+ * chat.update never loses the answer. A click that beats `dori ask` recording where its message landed is still taken.
  */
 export const answerSlackAsk =
   (deps: AskDeps) =>
@@ -148,22 +169,28 @@ export const answerSlackAsk =
       return deps.note(`dori ask: ignored a click on ${ref.id} from ${user ?? "-"}: only DORI_SLACK_OWNER_ID answers`);
     const ask = deps.store.read(ref.id);
     if (!ask) return deps.note(`dori ask: no stored question ${ref.id}; click ignored`);
+    const { channel_id: channel, message_ts: ts, thread_ts: threadTs } = payload.container ?? {};
+    if (!channel || !ts) return deps.note(`dori ask: a click on ${ref.id} names no message; ignored`);
+    if (ask.posted && (ask.posted.channel !== channel || ask.posted.ts !== ts))
+      return deps.note(`dori ask: a click on ${ref.id} came from another message (${channel} ${ts}); ignored`);
+    const at: AskPlace = { channel, ts };
     if (deps.store.outcome(ref.id)) return deps.note(`dori ask: ${ref.id} is already settled; click ignored`);
     const answer = answerOf(ask, ref.part, action, payload);
     if (answer === undefined) return deps.note(`dori ask: ${ref.id} has no control ${ref.part}; click ignored`);
     if (answer === "empty") {
+      const thread = threadTs ?? ask.threadTs;
       await deps.slack.call("chat.postEphemeral", {
-        channel: ask.channel,
+        channel,
         user,
         text: EMPTY_HINT[ask.kind],
-        ...(ask.threadTs ? { thread_ts: ask.threadTs } : {}),
+        ...(thread ? { thread_ts: thread } : {}),
       });
       return;
     }
     const outcome: AskOutcome = { answer, user, at: iso(deps.clock) };
     if (!deps.store.settle(ref.id, outcome)) return deps.note(`dori ask: ${ref.id} is already settled; click ignored`);
-    deps.print(askAnswerLine(ask, answer));
-    await deps.slack.call("chat.update", { channel: ask.channel, ts: ask.ts, ...settledMessage(ask, outcome) });
+    deps.print(askAnswerLine(ask, at, answer));
+    await deps.slack.call("chat.update", { ...at, ...settledMessage(ask, outcome) });
   };
 
 const WAIT_STEP_MS = 1_000;

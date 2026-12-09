@@ -7,6 +7,7 @@ import {
   type AskSpec,
   askMessage,
   askProblem,
+  isAskId,
   settledMessage,
 } from "./messenger/slack-ask-blocks.ts";
 import { AskStore, waitForOutcome } from "./messenger/slack-ask.ts";
@@ -14,17 +15,17 @@ import { iso, realClock } from "./run.ts";
 
 const isKind = (kind: string): kind is AskKind => (ASK_KINDS as readonly string[]).includes(kind);
 
+/** Settles the ask as cancelled; run again after a failed chat.update, it repeats only the update. */
 const cancel: Command = async ({ positionals, config }) => {
   const id = positionals[1] ?? die("ask cancel needs the ask id");
+  if (!isAskId(id)) die(`not an ask id: ${id}`);
   const store = new AskStore(config.stateDir);
   const ask = store.read(id) ?? die(`no stored question ${id}`);
-  const outcome = { cancelled: true as const, at: iso(realClock) };
-  if (!store.settle(id, outcome)) die(`${id} is already answered or cancelled`);
-  await ledgerSlack(config.stateDir).call("chat.update", {
-    channel: ask.channel,
-    ts: ask.ts,
-    ...settledMessage(ask, outcome),
-  });
+  const posted = ask.posted ?? die(`ask ${id} is still being posted; cancel it once ASKED is printed`);
+  store.settle(id, { cancelled: true, at: iso(realClock) });
+  const outcome = store.outcome(id) ?? die(`ask ${id} has no outcome after cancelling`);
+  if (!("cancelled" in outcome)) die(`${id} is already answered`);
+  await ledgerSlack(config.stateDir).call("chat.update", { ...posted, ...settledMessage(ask, outcome) });
   console.log(`CANCELLED ${id}`);
 };
 
@@ -47,24 +48,25 @@ const ask: Command = async (cli) => {
   if (timeoutS !== undefined && values["wait"] !== true) die("--timeout is for --wait");
   const problem = askProblem(spec);
   if (problem) die(problem);
-  const store = new AskStore(config.stateDir);
-  if (store.read(spec.id)) die(`ask ${spec.id} already exists; pick another --id`);
   const channel = need("to");
   const threadTs = values["thread"] === undefined ? undefined : opt("thread") || die("--thread is empty: leave it out");
-  const posted = await ledgerSlack(config.stateDir).call("chat.postMessage", {
-    channel,
-    ...askMessage(spec),
-    ...(threadTs ? { thread_ts: threadTs } : {}),
-  });
-  const record = {
-    ...spec,
-    channel: String(posted["channel"] ?? channel),
-    ts: String(posted["ts"]),
-    threadTs,
-    askedAt: iso(realClock),
-  };
-  if (!store.create(record)) die(`ask ${spec.id} already exists; pick another --id`);
-  console.log(`ASKED ${spec.id} ${record.ts}`);
+  const store = new AskStore(config.stateDir);
+  if (!store.reserve({ ...spec, threadTs, askedAt: iso(realClock) }))
+    die(`ask ${spec.id} already exists; pick another --id`);
+  let reply: Record<string, unknown>;
+  try {
+    reply = await ledgerSlack(config.stateDir).call("chat.postMessage", {
+      channel,
+      ...askMessage(spec),
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+    });
+  } catch (e) {
+    store.release(spec.id);
+    throw e;
+  }
+  const posted = { channel: String(reply["channel"] ?? channel), ts: String(reply["ts"]) };
+  store.markPosted(spec.id, posted);
+  console.log(`ASKED ${spec.id} ${posted.ts}`);
   if (values["wait"] !== true) return;
   const outcome = await waitForOutcome(store, spec.id, realClock, timeoutS === undefined ? undefined : timeoutS * 1000);
   if (!outcome) die(`TIMEOUT ${spec.id}`, 2);
