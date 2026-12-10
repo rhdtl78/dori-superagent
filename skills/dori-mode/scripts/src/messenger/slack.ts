@@ -1,5 +1,6 @@
 import type { Clock } from "../run.ts";
 import { guardText, type Http, MessengerError, withBackoff } from "./http.ts";
+import type { Block } from "./slack-mrkdwn.ts";
 import type { ThreadLedger } from "./thread-ledger.ts";
 
 export type SlackAuth = { readonly token: string; readonly cookie?: string };
@@ -63,17 +64,18 @@ export class Slack {
     return body;
   }
 
-  async post(channel: string, text: string, threadTs?: string): Promise<Posted> {
+  async post(channel: string, text: string, threadTs?: string, blocks?: readonly Block[]): Promise<Posted> {
     const r = await this.call("chat.postMessage", {
       channel,
       text: guardText(text),
+      ...(blocks ? { blocks } : {}),
       ...(threadTs ? { thread_ts: threadTs } : {}),
     });
     return { channel: String(r["channel"]), ts: String(r["ts"]) };
   }
 
-  async edit(channel: string, ts: string, text: string): Promise<void> {
-    await this.call("chat.update", { channel, ts, text: guardText(text) });
+  async edit(channel: string, ts: string, text: string, blocks?: readonly Block[]): Promise<void> {
+    await this.call("chat.update", { channel, ts, text: guardText(text), ...(blocks ? { blocks } : {}) });
   }
 
   async upload(

@@ -51,10 +51,12 @@ const USAGE = `dori <command> [options]
   heavy <label> -- <command ...>       run a heavy command when free memory and load allow one more
   heavy --status                       the current dynamic heavy limit, why, and the held slots
   can-launch                           exit 0 if the host has room for a new lane, else print why and exit 4
-  send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID]
+  send <slack|telegram|discord> --to TARGET (--text TEXT | --body-file FILE|-) [--thread ID] [--edit ID]
+                                       --body-file: multi-line text from a file or stdin (-); Slack shows its paragraphs and lists as blocks, --text is then the fallback
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
   ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other]
-            [--thread TS] [--id ID] [--wait [--timeout S]]
+            [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]
+                                       --body: context under the question; --option-note: one line shown with option N; --recommend: option number
                                        post a question with Slack controls, print ASKED <id> <ts> (--wait: then the answer JSON)
   ask cancel <id>                      cancel an open question and show it cancelled in Slack
   presence <slack|discord>             keep the account shown as online until stopped
@@ -108,6 +110,10 @@ const flags = parseArgs({
     open: { type: "boolean" },
     socket: { type: "boolean" },
     question: { type: "string" },
+    body: { type: "string" },
+    "body-file": { type: "string" },
+    recommend: { type: "string" },
+    "option-note": { type: "string", multiple: true },
     option: { type: "string", multiple: true },
     "allow-other": { type: "boolean" },
     id: { type: "string" },
