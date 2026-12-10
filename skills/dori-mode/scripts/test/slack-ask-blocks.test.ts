@@ -25,26 +25,26 @@ const controls = (s: AskSpec) =>
     [...(b.elements ?? []), ...(b.element ? [b.element] : [])].map((e) => [e.type, e.action_id]),
   );
 
-test("a choice of up to 5 is a row of buttons, more is one static_select; the question leads", () => {
+test("a choice of up to 10 is a radio list with Submit, more is one static_select; the question leads", () => {
   const few = blocks(spec());
   expect(few[0]).toMatchObject({ type: "section", text: { type: "mrkdwn", text: "Which branch?" } });
   expect(controls(spec())).toEqual([
-    ["button", "dori_ask:a1:choice:0"],
-    ["button", "dori_ask:a1:choice:1"],
+    ["radio_buttons", "dori_ask:a1:choices"],
+    ["button", "dori_ask:a1:submit"],
   ]);
-  const six = spec({ options: ["a", "b", "c", "d", "e", "f"] });
-  expect(controls(six)).toEqual([["static_select", "dori_ask:a1:select"]]);
-  expect((blocks(six)[1]?.elements?.[0]?.options ?? []).length).toBe(6);
+  const eleven = spec({ options: Array.from({ length: 11 }, (_, i) => `o${i}`) });
+  expect(controls(eleven)).toEqual([["static_select", "dori_ask:a1:select"]]);
+  expect((blocks(eleven)[1]?.elements?.[0]?.options ?? []).length).toBe(11);
 });
 
 test("--allow-other adds an optional text input and a Send other button under the choices", () => {
   expect(controls(spec({ allowOther: true }))).toEqual([
-    ["button", "dori_ask:a1:choice:0"],
-    ["button", "dori_ask:a1:choice:1"],
+    ["radio_buttons", "dori_ask:a1:choices"],
+    ["button", "dori_ask:a1:submit"],
     ["plain_text_input", "dori_ask:a1:other"],
     ["button", "dori_ask:a1:other"],
   ]);
-  expect(blocks(spec({ allowOther: true }))[2]).toMatchObject({ type: "input", optional: true });
+  expect(blocks(spec({ allowOther: true }))[3]).toMatchObject({ type: "input", optional: true });
 });
 
 test("multi is checkboxes plus Submit, text an input plus Submit, approve Approve and Deny with an optional reason", () => {

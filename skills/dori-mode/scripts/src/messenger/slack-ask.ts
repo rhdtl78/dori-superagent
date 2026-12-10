@@ -93,6 +93,7 @@ export class AskStore {
 type StateValue = {
   readonly value?: string | null;
   readonly selected_options?: readonly { readonly value?: string }[];
+  readonly selected_option?: { readonly value?: string };
 };
 type Action = { readonly action_id?: string; readonly selected_option?: { readonly value?: string } };
 type BlockActions = {
@@ -123,8 +124,11 @@ const answerOf = (
       ? option(part.slice("choice:".length))
       : part === "select"
         ? option(action.selected_option?.value)
-        : undefined;
+        : part === "submit"
+          ? option(field("choices")?.selected_option?.value)
+          : undefined;
     if (picked !== undefined) return { choice: picked };
+    if (part === "submit") return "empty";
     if (part !== "other" || !ask.allowOther) return undefined;
     const other = typed("other");
     return other ? { choice: other, other: true } : "empty";

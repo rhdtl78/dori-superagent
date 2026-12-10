@@ -14,7 +14,9 @@ export const bodyOf = async ({ opt, values }: Cli, inline: boolean): Promise<str
   const text = inline && values["body"] !== undefined ? opt("body") || die("--body is empty") : undefined;
   if (file !== undefined && text !== undefined) die("--body and --body-file are alternatives");
   if (file === undefined) return text;
-  return await readBodyFile(file).catch((e: unknown) => die(e instanceof Error ? e.message : String(e)));
+  return await readBodyFile(file).catch((e: unknown) =>
+    die(`--body-file ${file}: ${e instanceof Error ? e.message : String(e)}`),
+  );
 };
 
 /**

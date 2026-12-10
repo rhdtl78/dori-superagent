@@ -94,6 +94,17 @@ test("a static_select pick and an other answer map to their choice", async () =>
   expect(o.lines).toEqual(['INBOUND_ANSWER a2 choice {"choice":"hotfix","other":true} D1 500.1']);
 });
 
+test("a Submit on a choice reads the radio's selected option; none selected gets a hint, not an answer", async () => {
+  const w = world({ threadTs: "400.1" });
+  await w.handle(click("dori_ask:a1:submit", state_("a1", "choices", { selected_option: null })));
+  expect(w.calls.map((c) => [c.method, c.params["text"]])).toEqual([
+    ["chat.postEphemeral", "Pick an option and press Submit, or type the other answer and press Send other."],
+  ]);
+  expect([w.lines, w.store.outcome("a1")]).toEqual([[], undefined]);
+  await w.handle(click("dori_ask:a1:submit", state_("a1", "choices", { selected_option: { value: "2" } })));
+  expect(w.lines).toEqual(['INBOUND_ANSWER a1 choice {"choice":"qa"} D1 500.1']);
+});
+
 test("multi reads the ticked boxes from state.values in option order; none ticked gets a hint, not an answer", async () => {
   const w = world({ kind: "multi", threadTs: "400.1" });
   await w.handle(click("dori_ask:a1:submit", state_("a1", "checks", { selected_options: [] })));
@@ -135,11 +146,11 @@ test("a click on an unknown ask or a control the ask does not have settles nothi
   const w = world();
   await w.handle(click("dori_ask:zz:choice:0"));
   await w.handle(click("dori_ask:a1:choice:9"));
-  await w.handle(click("dori_ask:a1:submit"));
+  await w.handle(click("dori_ask:a1:decision"));
   expect(w.notes).toEqual([
     "dori ask: no stored question zz; click ignored",
     "dori ask: a1 has no control choice:9; click ignored",
-    "dori ask: a1 has no control submit; click ignored",
+    "dori ask: a1 has no control decision; click ignored",
   ]);
   expect(w.store.outcome("a1")).toBeUndefined();
 });

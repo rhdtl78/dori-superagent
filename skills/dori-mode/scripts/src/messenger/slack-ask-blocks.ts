@@ -3,8 +3,8 @@
  * text, approve or deny) and the message it becomes once answered or cancelled. Every block and action id carries the
  * ask id (`dori_ask:<id>:<part>`), so a click maps back to its question without guessing.
  */
-import { describeOption, hasOptionInfo, optionInfoProblem, optionListBlock } from "./slack-ask-options.ts";
-import { type Block, bodyProblem, mrkdwnBlocks } from "./slack-mrkdwn.ts";
+import { optionDescription, optionInfoProblem, optionText } from "./slack-ask-options.ts";
+import { type Block, bodyProblem, literal, mrkdwnBlocks } from "./slack-mrkdwn.ts";
 
 export const ASK_KINDS = ["choice", "multi", "text", "approve"] as const;
 export type AskKind = (typeof ASK_KINDS)[number];
@@ -37,8 +37,8 @@ export type AskOutcome =
   | { readonly cancelled: true; readonly at: string };
 
 const PREFIX = "dori_ask";
-/** Slack's limits: 5 buttons read well in a row, a static_select holds 100 options, checkboxes 10, a label 75 chars. */
-const MAX_BUTTONS = 5;
+/** Slack's limits: radio buttons and checkboxes hold 10 options, a static_select 100; an option's text is 75 chars. */
+const MAX_RADIOS = 10;
 const MAX_SELECT = 100;
 const MAX_CHECKBOXES = 10;
 const MAX_LABEL = 75;
@@ -52,8 +52,6 @@ export const parseAskActionId = (actionId: string): { readonly id: string; reado
   const [prefix, id, ...part] = actionId.split(":");
   return prefix === PREFIX && id && ID.test(id) && part.length ? { id, part: part.join(":") } : undefined;
 };
-
-const listsOptions = (spec: AskSpec): boolean => spec.kind === "choice" && spec.options.length <= MAX_BUTTONS;
 
 export const askProblem = (spec: AskSpec): string | undefined => {
   const { kind, options } = spec;
@@ -72,14 +70,18 @@ export const askProblem = (spec: AskSpec): string | undefined => {
   if (options.length < min || options.length > max) return `--kind ${kind} needs ${min} to ${max} --option values`;
   if (options.some((o) => !o.trim() || o.length > MAX_LABEL)) return `each --option needs 1 to ${MAX_LABEL} characters`;
   if (new Set(options).size !== options.length) return "--option values must differ";
-  return optionInfoProblem(spec, listsOptions(spec));
+  return optionInfoProblem(spec);
 };
 
 const plain = (text: string) => ({ type: "plain_text", text, emoji: true });
 const optionsOf = (spec: AskSpec) =>
-  spec.options.map((label, i) => {
-    const description = describeOption(spec, i);
-    return { text: plain(label), value: String(i), ...(description ? { description: plain(description) } : {}) };
+  spec.options.map((_, i) => {
+    const description = optionDescription(spec, i);
+    return {
+      text: plain(optionText(spec, i)),
+      value: String(i),
+      ...(description ? { description: plain(description) } : {}),
+    };
   });
 const button = (id: string, part: string, label: string, style?: "primary" | "danger"): Block => ({
   type: "button",
@@ -114,40 +116,31 @@ const headBlocks = (spec: AskSpec): Block[] => [
 
 const controls = (spec: AskSpec): Block[] => {
   const { id, options } = spec;
+  const submit = actions(id, "submit-row", [button(id, "submit", "Submit", "primary")]);
   if (spec.kind === "multi")
-    return [
-      input(id, "checks", "Pick one or more", { type: "checkboxes", options: optionsOf(spec) }),
-      actions(id, "submit-row", [button(id, "submit", "Submit", "primary")]),
-    ];
+    return [input(id, "checks", "Pick one or more", { type: "checkboxes", options: optionsOf(spec) }), submit];
   if (spec.kind === "text")
-    return [
-      input(id, "text", "Your answer", { type: "plain_text_input", multiline: true }),
-      actions(id, "submit-row", [button(id, "submit", "Submit", "primary")]),
-    ];
+    return [input(id, "text", "Your answer", { type: "plain_text_input", multiline: true }), submit];
   if (spec.kind === "approve")
     return [
       input(id, "reason", "Reason (optional)", { type: "plain_text_input" }, true),
       actions(id, "decision", [button(id, "approve", "Approve", "primary"), button(id, "deny", "Deny", "danger")]),
     ];
-  const pick =
-    options.length <= MAX_BUTTONS
-      ? options.map((label, i) => button(id, `choice:${i}`, label, spec.recommend === i ? "primary" : undefined))
-      : [
-          {
-            type: "static_select",
-            action_id: askActionId(id, "select"),
-            placeholder: plain("Choose one"),
-            options: optionsOf(spec),
-          },
-        ];
   const other = spec.allowOther
     ? [
         input(id, "other", "Other answer", { type: "plain_text_input" }, true),
         actions(id, "other-row", [button(id, "other", "Send other")]),
       ]
     : [];
-  const list = listsOptions(spec) && hasOptionInfo(spec) ? [optionListBlock(spec)] : [];
-  return [...list, actions(id, "choices", pick), ...other];
+  if (options.length <= MAX_RADIOS)
+    return [input(id, "choices", "Pick one", { type: "radio_buttons", options: optionsOf(spec) }), submit, ...other];
+  const select = {
+    type: "static_select",
+    action_id: askActionId(id, "select"),
+    placeholder: plain("Choose one"),
+    options: optionsOf(spec),
+  };
+  return [actions(id, "choices", [select]), ...other];
 };
 
 /** The question alone, posted first: its controls are added once the message's place is recorded. */
@@ -161,8 +154,6 @@ export const askMessage = (spec: AskSpec): { readonly text: string; readonly blo
   blocks: [...headBlocks(spec), ...controls(spec)],
 });
 
-/** Owner text and labels are shown as typed, never as Slack markup or a mention. */
-const literal = (text: string): string => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const MAX_SHOWN = 2_900;
 
 export const answerSummary = (answer: AskAnswer): string => {
@@ -200,5 +191,5 @@ export const settledMessage = (
 export const EMPTY_HINT: Readonly<Record<string, string>> = {
   multi: "Pick at least one option, then press Submit.",
   text: "Type an answer, then press Submit.",
-  choice: "Type the other answer first, then press Send other.",
+  choice: "Pick an option and press Submit, or type the other answer and press Send other.",
 };

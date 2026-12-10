@@ -5,10 +5,14 @@
 export type Block = Record<string, unknown>;
 
 const MAX_SECTION = 2_900;
-const PIECE = /[\s\S]{1,2890}/gu;
+const MAX_PIECE = 2_890;
 const MAX_FALLBACK = 3_000;
 export const MAX_BODY_BLOCKS = 40;
 const FENCE = "```";
+
+/** Text shown as typed, never as Slack markup or a mention. */
+export const literal = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 const opensOrClosesFence = (line: string): boolean => (line.split(FENCE).length - 1) % 2 === 1;
 
@@ -45,7 +49,21 @@ export const toMrkdwn = (text: string): string => {
 
 export const plainFallback = (body: string): string => {
   const text = toMrkdwn(body);
-  return text.length > MAX_FALLBACK ? `${text.slice(0, MAX_FALLBACK - 1)}…` : text;
+  const characters = Array.from(text);
+  return characters.length > MAX_FALLBACK ? `${characters.slice(0, MAX_FALLBACK - 1).join("")}…` : text;
+};
+
+const pieces = (line: string): string[] => {
+  const out: string[] = [];
+  let current = "";
+  for (const character of line) {
+    if (current.length + character.length > MAX_PIECE) {
+      out.push(current);
+      current = "";
+    }
+    current += character;
+  }
+  return [...out, current];
 };
 
 const paragraphs = (mrkdwn: string): string[] => {
@@ -66,7 +84,7 @@ const chunks = (paragraph: string): string[] => {
   const out: string[] = [];
   let current = "";
   let fenced = false;
-  for (const piece of paragraph.split("\n").flatMap((line) => line.match(PIECE) ?? [""])) {
+  for (const piece of paragraph.split("\n").flatMap(pieces)) {
     if (current && current.length + piece.length + 1 + FENCE.length + 1 > MAX_SECTION) {
       out.push(fenced ? `${current}\n${FENCE}` : current);
       current = fenced ? FENCE : "";

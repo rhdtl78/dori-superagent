@@ -112,12 +112,11 @@ test("ask posts the body, notes and recommended option in one message, and refus
   ]);
   expect(r).toMatchObject({ out: "ASKED q1 500.1", code: 0 });
   const [update] = posted("chat.update");
-  expect(sections(update).slice(0, 4)).toEqual([
-    "*Apply?*",
-    "Scope: 3 files",
-    "• risk: low",
-    "*1. Apply* (recommended)\nmerge now\n\n*2. Wait*",
-  ]);
+  expect(sections(update).slice(0, 3)).toEqual(["*Apply?*", "Scope: 3 files", "• risk: low"]);
+  const radio = JSON.stringify(((update?.["blocks"] ?? []) as unknown[])[3]);
+  expect(radio).toContain('"radio_buttons"');
+  expect(radio).toContain('"Apply (recommended)"');
+  expect(radio).toContain('"merge now"');
   const bad = await dori([
     "ask",
     "slack",

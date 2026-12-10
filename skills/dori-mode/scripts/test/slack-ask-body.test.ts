@@ -17,15 +17,9 @@ const spec = (fields: Partial<AskSpec> = {}): AskSpec => ({
   allowOther: false,
   ...fields,
 });
-type Block = {
-  type: string;
-  style?: string;
-  text?: { text: string };
-  elements?: Block[];
-  element?: Block;
-  options?: Opt[];
-};
 type Opt = { text: { text: string }; description?: { text: string } };
+type Block = { type: string; text?: { text: string }; element?: { type: string; options?: Opt[] }; elements?: Block[] };
+type Selector = Block & { options?: Opt[] };
 const blocks = (s: AskSpec) => askMessage(s).blocks as Block[];
 const shown = (s: AskSpec) => blocks(s).map((b) => b.text?.text ?? b.type);
 
@@ -35,48 +29,53 @@ test("a body sits between the bold question and the controls, one block per para
     "*Apply the change?*",
     "Scope: 3 files",
     "• risk: low\n• rollback: revert",
+    "input",
     "actions",
   ]);
   expect(askMessage(withBody).text).toBe("Apply the change?");
   expect((askPlaceholder(withBody).blocks as Block[]).length).toBe(3);
-  expect(shown(spec())).toEqual(["Apply the change?", "actions"]);
+  expect(shown(spec())).toEqual(["Apply the change?", "input", "actions"]);
 });
 
-test("a choice of up to 5 lists its options with notes and the recommended one, which also gets the primary button", () => {
-  const noted = spec({ notes: ["merge now", ""], recommend: 0 });
-  expect(shown(noted)[1]).toBe("*1. Apply* (recommended)\nmerge now\n\n*2. Wait*");
-  const row = blocks(noted)[2]?.elements ?? [];
-  expect(row.map((b) => b.style)).toEqual(["primary", undefined]);
-  expect(JSON.stringify(row)).not.toContain("recommended");
-});
-
-test("checkboxes and a long choice carry the note and marker as Slack option descriptions", () => {
+test("radio buttons and checkboxes show each option's text with the recommended marker and its note as description", () => {
+  const radio = spec({ notes: ["merge now", ""], recommend: 0 });
+  const choices = blocks(radio)[1]?.element;
+  expect(choices?.type).toBe("radio_buttons");
+  expect(choices?.options?.map((o) => [o.text.text, o.description?.text])).toEqual([
+    ["Apply (recommended)", "merge now"],
+    ["Wait", undefined],
+  ]);
   const multi = spec({ kind: "multi", options: ["a", "b"], notes: ["first", ""], recommend: 1 });
-  const checks = (blocks(multi)[1]?.element?.options ?? []) as Opt[];
-  expect(checks.map((o) => o.description?.text)).toEqual(["first", "Recommended"]);
-  const select = spec({ options: ["a", "b", "c", "d", "e", "f"], notes: ["", "", "", "", "", "why"], recommend: 5 });
-  const menu = blocks(select)[1]?.elements?.[0];
-  expect(menu?.options?.at(-1)?.description?.text).toBe("Recommended - why");
+  expect(blocks(multi)[1]?.element?.options?.map((o) => [o.text.text, o.description?.text])).toEqual([
+    ["a", "first"],
+    ["b (recommended)", undefined],
+  ]);
+  const long = spec({
+    options: Array.from({ length: 11 }, (_, i) => `o${i}`),
+    notes: ["", "", "", "", "", "", "", "", "", "", "why"],
+    recommend: 10,
+  });
+  const menu = blocks(long)[1]?.elements?.[0] as Selector;
+  expect(menu.options?.at(-1)).toMatchObject({ text: { text: "o10 (recommended)" }, description: { text: "why" } });
 });
 
-test("notes that do not fit, a --recommend out of range and a body Slack cannot show are refused", () => {
-  expect(askProblem(spec({ notes: ["x".repeat(300), ""] }))).toBeUndefined();
+test("text that Slack would cut, a --recommend out of range, a body or question that cannot be shown are refused", () => {
+  expect(askProblem(spec({ options: ["x".repeat(75), "y"], notes: ["n".repeat(75), ""] }))).toBeUndefined();
   expect(askProblem(spec({ question: "x".repeat(3_000) }))).toBeUndefined();
   expect(askProblem(spec({ body: "context", question: "x".repeat(2_998) }))).toBeUndefined();
   for (const bad of [
-    spec({ notes: ["x".repeat(301), ""] }),
-    spec({ kind: "multi", options: ["a", "b"], notes: ["x".repeat(76), ""] }),
-    spec({ kind: "multi", options: ["a", "b"], notes: ["x".repeat(70), ""], recommend: 0 }),
-    spec({ body: "context", question: "x".repeat(2_999) }),
+    spec({ notes: ["n".repeat(76), ""] }),
+    spec({ options: ["x".repeat(70), "y"], recommend: 0 }),
     spec({ recommend: 2 }),
     spec({ recommend: -1 }),
     spec({ kind: "approve", options: [], recommend: 0 }),
     spec({ body: "  " }),
+    spec({ body: "context", question: "x".repeat(2_999) }),
   ])
     expect(askProblem(bad)).toBeString();
 });
 
-test("the answered message keeps the question and its context, and drops the option list and controls", () => {
+test("the answered message keeps the question and its context, and drops every control", () => {
   const at = "2026-12-10T08:00:00.000Z";
   const noted = spec({ body: "Scope: 3 files", notes: ["merge now", ""], recommend: 0 });
   const msg = settledMessage(noted, { answer: { choice: "Apply" }, user: "U_OWNER", at });
