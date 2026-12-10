@@ -44,7 +44,7 @@ test("a body sits between the bold question and the controls, one block per para
 
 test("a choice of up to 5 lists its options with notes and the recommended one, which also gets the primary button", () => {
   const noted = spec({ notes: ["merge now", ""], recommend: 0 });
-  expect(shown(noted)[1]).toBe("*1. Apply* (recommended)\nmerge now\n*2. Wait*");
+  expect(shown(noted)[1]).toBe("*1. Apply* (recommended)\nmerge now\n\n*2. Wait*");
   const row = blocks(noted)[2]?.elements ?? [];
   expect(row.map((b) => b.style)).toEqual(["primary", undefined]);
   expect(JSON.stringify(row)).not.toContain("recommended");

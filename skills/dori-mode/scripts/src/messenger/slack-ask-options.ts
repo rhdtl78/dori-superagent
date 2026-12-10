@@ -34,7 +34,7 @@ export const optionListBlock = (info: OptionInfo): Block => ({
         const marker = info.recommend === i ? ` (${RECOMMENDED.toLowerCase()})` : "";
         return `*${i + 1}. ${label}*${marker}${note ? `\n${note}` : ""}`;
       })
-      .join("\n"),
+      .join("\n\n"),
   },
 });
 

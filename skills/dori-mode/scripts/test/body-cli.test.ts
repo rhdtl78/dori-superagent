@@ -112,7 +112,7 @@ test("ask posts the body, notes and recommended option in one message, and refus
     "*Apply?*",
     "Scope: 3 files",
     "• risk: low",
-    "*1. Apply* (recommended)\nmerge now\n*2. Wait*",
+    "*1. Apply* (recommended)\nmerge now\n\n*2. Wait*",
   ]);
   const bad = await dori([
     "ask",
