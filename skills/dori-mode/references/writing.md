@@ -22,7 +22,7 @@ A reply about one thing is a sentence or two. A reply about several things (scop
 - **Bold the one key fact of an item** (a name, a number, a deadline), never whole sentences. Put identifiers, paths and commands in code spans.
 - **A number carries its unit and its yardstick**: `87%` of disk with `기준 80%`, not "high".
 - **Details on request.** Say what exists ("상세 로그는 요청하시면 보냅니다") instead of pasting it.
-- **An approval question holds its own context.** The question is one sentence naming what is approved. Scope, order and risk go in the body of the same message, under bold labels, not in a message above it. Each option has a short label and a one-line note; mark your pick with `--recommend`. Never put the context in a separate message and the question under it.
+- **An approval question holds its own context.** The question is one sentence naming what is approved. Scope, order and risk go in the body of the same message, under bold labels, not in a message above it. Each option has a short label and a one-line note (`--option-note N=TEXT`); mark your pick with `--recommend`. Never put the context in a separate message and the question under it.
 - **No emojis, no markdown headings or tables** (Slack does not draw them). `**bold**`, `- item` and `# heading` are converted for you, so write them naturally.
 - **Multi-line text never goes through a shell string.** Write it to a file, or pass it on stdin, and give `dori send slack --body-file FILE|-` or `dori ask slack --body-file FILE|-`. Each paragraph becomes its own block, lists stay lists.
 
@@ -39,8 +39,9 @@ After, the same facts as a question, a body and options with notes:
 ```sh
 dori ask slack --to CHANNEL --thread TS --kind choice \
   --question "mariadb 데이터 디스크를 80GB에서 120GB로 늘릴까요?" --body-file body.md \
-  --option "승인::위 순서로 바로 진행" \
-  --option "보류::증설 없이 로그 보관 기간만 줄이는 방안을 먼저 정리" --recommend 1
+  --option "승인" --option "보류" \
+  --option-note "1=위 순서로 바로 진행" \
+  --option-note "2=증설 없이 로그 보관 기간만 줄이는 방안을 먼저 정리" --recommend 1
 ```
 
 ```

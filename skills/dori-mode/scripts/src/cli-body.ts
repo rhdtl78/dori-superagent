@@ -1,7 +1,7 @@
 /** The multi-line text of a message: from a file or stdin, never through a shell string. */
 import { type Cli, die } from "./cli-context.ts";
 import { guardText } from "./messenger/http.ts";
-import { type Block, bodyProblem, mrkdwnBlocks, toMrkdwn } from "./messenger/slack-mrkdwn.ts";
+import { type Block, bodyProblem, mrkdwnBlocks, plainFallback } from "./messenger/slack-mrkdwn.ts";
 
 const readBodyFile = async (path: string): Promise<string> => {
   const text = path === "-" ? await Bun.stdin.text() : await Bun.file(path).text();
@@ -17,12 +17,23 @@ export const bodyOf = async ({ opt, values }: Cli, inline: boolean): Promise<str
   return await readBodyFile(file).catch((e: unknown) => die(e instanceof Error ? e.message : String(e)));
 };
 
-/** What `dori send` posts: `--text` as given, or `--body-file` as section blocks with the body as its plain-text fallback. */
-export const sendContent = async (cli: Cli): Promise<{ readonly text: string; readonly blocks?: Block[] }> => {
+/**
+ * What `dori send` posts: `--text` as given, or `--body-file`. On Slack the body is section blocks, `--text` its
+ * fallback; Telegram and Discord post the body as it is, so `--text` has no place beside it there.
+ */
+export const sendContent = async (
+  cli: Cli,
+  platform: string,
+): Promise<{ readonly text: string; readonly blocks?: Block[] }> => {
+  if (cli.values["body"] !== undefined) die("send takes --text or --body-file, not --body");
   const body = await bodyOf(cli, false);
   if (body === undefined) return { text: cli.need("text") };
+  guardText(body);
+  if (platform !== "slack") {
+    if (cli.values["text"] !== undefined) die(`--body-file replaces --text on ${platform}`);
+    return { text: body };
+  }
   const problem = bodyProblem(body);
   if (problem) die(`--body-file: ${problem}`);
-  guardText(body);
-  return { text: cli.opt("text") || toMrkdwn(body), blocks: mrkdwnBlocks(body) };
+  return { text: cli.opt("text") || plainFallback(body), blocks: mrkdwnBlocks(body) };
 };

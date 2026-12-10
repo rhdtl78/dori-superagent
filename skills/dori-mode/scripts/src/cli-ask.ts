@@ -1,6 +1,7 @@
 /** dori ask: a question with Slack controls; `dori inbound slack --socket` hears the answer. */
 import { bodyOf } from "./cli-body.ts";
 import { type Command, die } from "./cli-context.ts";
+import { guardText } from "./messenger/http.ts";
 import { slackClient } from "./cli-messenger.ts";
 import {
   ASK_KINDS,
@@ -33,10 +34,19 @@ const cancel: Command = async ({ positionals, config }) => {
   console.log(`CANCELLED ${id}`);
 };
 
-/** `--option "LABEL::one-line note"`: the note is shown with the option, the label stays what is answered. */
-const splitNote = (option: string): [string, string] => {
-  const at = option.indexOf("::");
-  return at < 0 ? [option.trim(), ""] : [option.slice(0, at).trim(), option.slice(at + 2).trim()];
+/** `--option-note N=TEXT`: a one-line note shown with option N (1-based); the option's label stays what is answered. */
+const optionNotes = (entries: readonly string[], count: number): string[] | undefined => {
+  const notes = Array.from({ length: count }, () => "");
+  const seen = new Set<number>();
+  for (const entry of entries) {
+    const at = entry.indexOf("=");
+    const number = Number(entry.slice(0, at));
+    if (at < 1 || !Number.isInteger(number) || number < 1 || number > count || seen.has(number))
+      die(`--option-note must be N=TEXT, once per option number from 1 to ${count}`);
+    seen.add(number);
+    notes[number - 1] = entry.slice(at + 1).trim();
+  }
+  return notes.some(Boolean) ? notes : undefined;
 };
 
 const ask: Command = async (cli) => {
@@ -45,17 +55,16 @@ const ask: Command = async (cli) => {
   if (key !== "slack") die("ask needs slack or cancel");
   const kind = need("kind");
   if (!isKind(kind)) die(`--kind must be one of ${ASK_KINDS.join(", ")}`);
-  const labelled = strings("option").map(splitNote);
-  const notes = labelled.map(([, note]) => note);
+  const options = strings("option").map((o) => o.trim());
   const recommend = opt("recommend");
   const spec: AskSpec = {
     id: opt("id") || `ask-${realClock.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     kind: kind as AskKind,
     question: need("question"),
-    options: labelled.map(([label]) => label),
+    options,
     allowOther: values["allow-other"] === true,
     body: await bodyOf(cli, true),
-    notes: notes.some(Boolean) ? notes : undefined,
+    notes: optionNotes(strings("option-note"), options.length),
     recommend: values["recommend"] === undefined ? undefined : Number(recommend) - 1,
   };
   const timeout = opt("timeout");
@@ -64,6 +73,7 @@ const ask: Command = async (cli) => {
   if (timeoutS !== undefined && values["wait"] !== true) die("--timeout is for --wait");
   const problem = askProblem(spec);
   if (problem) die(problem);
+  for (const text of [spec.body, ...(spec.notes ?? [])]) if (text) guardText(text);
   const channel = need("to");
   const threadTs = values["thread"] === undefined ? undefined : opt("thread") || die("--thread is empty: leave it out");
   const slack = slackClient();

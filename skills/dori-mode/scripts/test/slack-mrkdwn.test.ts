@@ -30,7 +30,24 @@ test("a paragraph over the section limit is cut at line ends, a single long line
   expect(cut.length).toBe(2);
   expect(cut.join("\n")).toBe(lines);
   for (const part of cut) expect(part.length).toBeLessThanOrEqual(2_900);
-  expect(texts("y".repeat(6_000)).map((p) => p.length)).toEqual([2_900, 2_900, 200]);
+  expect(texts("y".repeat(6_000)).map((p) => p.length)).toEqual([2_890, 2_890, 220]);
+});
+
+test("bold is not rewritten inside code, a heading keeps one pair of asterisks, a one-line fence converts what follows", () => {
+  expect(toMrkdwn("use `x ** 2` and **bold**")).toBe("use `x ** 2` and *bold*");
+  expect(toMrkdwn("# **Title**\n## Plain")).toBe("*Title*\n*Plain*");
+  expect(toMrkdwn("```code```\n- item")).toBe("```code```\n• item");
+});
+
+test("a code fence cut by the section limit is closed and reopened, and a cut never splits an emoji", () => {
+  const code = `\`\`\`\n${Array.from({ length: 60 }, (_, i) => `${i} ${"c".repeat(96)}`).join("\n")}\n\`\`\``;
+  const cut = texts(code);
+  expect(cut.length).toBeGreaterThan(1);
+  for (const part of cut) expect(part.split("```").length % 2).toBe(1);
+  const emoji = texts("\u{1F600}".repeat(4_000));
+  expect(emoji.length).toBeGreaterThan(1);
+  for (const part of emoji) expect(part.isWellFormed()).toBe(true);
+  expect(emoji.join("")).toBe("\u{1F600}".repeat(4_000));
 });
 
 test("an empty body, or one needing more blocks than a message holds, is a problem before posting", () => {

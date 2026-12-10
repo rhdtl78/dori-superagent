@@ -54,9 +54,9 @@ const USAGE = `dori <command> [options]
   send <slack|telegram|discord> --to TARGET (--text TEXT | --body-file FILE|-) [--thread ID] [--edit ID]
                                        --body-file: multi-line text from a file or stdin (-); Slack shows its paragraphs and lists as blocks, --text is then the fallback
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
-  ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL[::NOTE] ...] [--allow-other]
-            [--body TEXT | --body-file FILE|-] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]
-                                       --body: context under the question; --option NOTE: one line shown with the option; --recommend: option number
+  ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other]
+            [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]
+                                       --body: context under the question; --option-note: one line shown with option N; --recommend: option number
                                        post a question with Slack controls, print ASKED <id> <ts> (--wait: then the answer JSON)
   ask cancel <id>                      cancel an open question and show it cancelled in Slack
   presence <slack|discord>             keep the account shown as online until stopped
@@ -113,6 +113,7 @@ const flags = parseArgs({
     body: { type: "string" },
     "body-file": { type: "string" },
     recommend: { type: "string" },
+    "option-note": { type: "string", multiple: true },
     option: { type: "string", multiple: true },
     "allow-other": { type: "boolean" },
     id: { type: "string" },

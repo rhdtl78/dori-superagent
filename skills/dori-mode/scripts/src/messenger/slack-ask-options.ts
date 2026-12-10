@@ -40,7 +40,6 @@ export const optionListBlock = (info: OptionInfo): Block => ({
 
 export const optionInfoProblem = (info: OptionInfo, listed: boolean): string | undefined => {
   const { options, notes, recommend } = info;
-  if (notes && notes.length !== options.length) return "each --option takes at most one note, written LABEL::NOTE";
   if (recommend !== undefined && !(Number.isInteger(recommend) && recommend >= 0 && recommend < options.length))
     return `--recommend must be an option number from 1 to ${options.length}`;
   const longest = Math.max(

@@ -18,15 +18,17 @@ beforeEach(() => {
 });
 afterEach(() => state.done());
 
-const dori = async (args: string[], stdin?: string) => {
+const recorder = join(import.meta.dir, "record-fetch.ts");
+const dori = async (args: string[], stdin?: string, preload = stub, extraEnv: Record<string, string> = {}) => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("DORI_")));
-  const proc = Bun.spawn([process.execPath, "--preload", stub, cli, ...args], {
+  const proc = Bun.spawn([process.execPath, "--preload", preload, cli, ...args], {
     env: {
       ...env,
       DORI_CONFIG: join(state.dir, "config.json"),
       DORI_STATE_DIR: state.dir,
       DORI_SLACK_TOKEN: "xoxb-test",
       DORI_TEST_FETCH_LOG: join(state.dir, "fetch.jsonl"),
+      ...extraEnv,
     },
     stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
@@ -100,9 +102,11 @@ test("ask posts the body, notes and recommended option in one message, and refus
     "--body",
     "Scope: 3 files\n\n- risk: low",
     "--option",
-    "Apply::merge now",
+    "Apply",
     "--option",
     "Wait",
+    "--option-note",
+    "1=merge now",
     "--recommend",
     "1",
   ]);
@@ -132,4 +136,44 @@ test("ask posts the body, notes and recommended option in one message, and refus
   ]);
   expect(bad).toMatchObject({ code: 1, err: "--recommend must be an option number from 1 to 2" });
   expect(posted("chat.postMessage").length).toBe(1);
+});
+
+const askArgs = (...more: string[]) => ["ask", "slack", "--to", "C1", "--kind", "choice", "--question", "Q", ...more];
+
+test("an option label with :: is only a label, and a note for an option that is not there is refused", async () => {
+  const r = await dori(askArgs("--id", "q2", "--option", "std::vector", "--option", "std::map"));
+  expect(r).toMatchObject({ out: "ASKED q2 500.1", code: 0 });
+  expect(JSON.stringify(posted("chat.update")[0])).toContain('"std::vector"');
+  const bad = await dori(askArgs("--option", "a", "--option", "b", "--option-note", "3=x"));
+  expect(bad.err).toStartWith("--option-note must be N=TEXT");
+  expect(posted("chat.postMessage").length).toBe(1);
+});
+
+test("a $( in an ask body or note, or in a send body beside --text, is refused before anything is posted", async () => {
+  const options = ["--option", "a", "--option", "b"];
+  for (const flags of [
+    ["--body", "run $(pwd)"],
+    ["--option-note", "1=$(id)"],
+  ]) {
+    const r = await dori(askArgs(...options, ...flags));
+    expect({ code: r.code, err: r.err }).toMatchObject({ code: 1, err: expect.stringContaining("$(") });
+  }
+  const send = await dori(["send", "slack", "--to", "C1", "--text", "hi", "--body-file", "-"], "x $(y)");
+  expect(send.code).toBe(1);
+  const inline = await dori(["send", "slack", "--to", "C1", "--text", "hi", "--body", "x"]);
+  expect(inline).toMatchObject({ code: 1, err: "send takes --text or --body-file, not --body" });
+  expect(posted("chat.postMessage").length).toBe(0);
+});
+
+test("on telegram the body is posted as it is, and --text beside --body-file is refused", async () => {
+  const env = { DORI_TELEGRAM_TOKEN: "123:not-a-real-token" };
+  const send = (...more: string[]) =>
+    dori(["send", "telegram", "--to", "-1001", ...more], "alpha\n\nbeta", recorder, env);
+  expect((await send("--body-file", "-")).out).toBe("SENT 99");
+  const requests = readFileSync(join(state.dir, "fetch.jsonl"), "utf8").trim().split("\n");
+  expect(requests.length).toBe(1);
+  expect(requests[0]).toContain("beta");
+  const both = await send("--body-file", "-", "--text", "short");
+  expect(both).toMatchObject({ code: 1, err: "--body-file replaces --text on telegram" });
+  expect(readFileSync(join(state.dir, "fetch.jsonl"), "utf8").trim().split("\n").length).toBe(1);
 });

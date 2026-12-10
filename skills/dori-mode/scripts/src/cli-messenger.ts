@@ -37,7 +37,7 @@ const send: Command = async (cli) => {
   const { key, need, opt, values, config } = cli;
   const platform = key ?? die("send needs slack, telegram or discord");
   const to = need("to");
-  const { text, blocks } = await sendContent(cli);
+  const { text, blocks } = await sendContent(cli, platform);
   const token = (name: string) => process.env[name] ?? die(`${name} is not set`);
   // An empty --thread or --edit ("$UNSET") would post a new top-level message instead of replying or editing.
   const present = (flag: string): string | undefined =>

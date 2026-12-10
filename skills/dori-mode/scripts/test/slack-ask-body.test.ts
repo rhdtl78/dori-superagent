@@ -61,11 +61,13 @@ test("checkboxes and a long choice carry the note and marker as Slack option des
 
 test("notes that do not fit, a --recommend out of range and a body Slack cannot show are refused", () => {
   expect(askProblem(spec({ notes: ["x".repeat(300), ""] }))).toBeUndefined();
+  expect(askProblem(spec({ question: "x".repeat(3_000) }))).toBeUndefined();
+  expect(askProblem(spec({ body: "context", question: "x".repeat(2_998) }))).toBeUndefined();
   for (const bad of [
     spec({ notes: ["x".repeat(301), ""] }),
     spec({ kind: "multi", options: ["a", "b"], notes: ["x".repeat(76), ""] }),
     spec({ kind: "multi", options: ["a", "b"], notes: ["x".repeat(70), ""], recommend: 0 }),
-    spec({ notes: ["only one"] }),
+    spec({ body: "context", question: "x".repeat(2_999) }),
     spec({ recommend: 2 }),
     spec({ recommend: -1 }),
     spec({ kind: "approve", options: [], recommend: 0 }),
