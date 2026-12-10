@@ -1,4 +1,5 @@
 /** dori send, presence, inbound and transcribe: the messengers. */
+import { sendContent } from "./cli-body.ts";
 import { type Command, die, envSlackToken, every, slackAuth } from "./cli-context.ts";
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
@@ -32,10 +33,11 @@ export const slackClient = (ledgerDir?: string): Slack =>
     ledgerDir === undefined ? undefined : new ThreadLedger(`${ledgerDir}/slack-threads.json`),
   );
 
-const send: Command = async ({ key, need, opt, values, config }) => {
+const send: Command = async (cli) => {
+  const { key, need, opt, values, config } = cli;
   const platform = key ?? die("send needs slack, telegram or discord");
   const to = need("to");
-  const text = need("text");
+  const { text, blocks } = await sendContent(cli);
   const token = (name: string) => process.env[name] ?? die(`${name} is not set`);
   // An empty --thread or --edit ("$UNSET") would post a new top-level message instead of replying or editing.
   const present = (flag: string): string | undefined =>
@@ -44,8 +46,8 @@ const send: Command = async ({ key, need, opt, values, config }) => {
     const ts = present("edit");
     const threadTs = present("thread");
     const slack = slackClient(config.stateDir);
-    if (ts !== undefined) await slack.edit(to, ts, text);
-    else console.log(`SENT ${(await slack.post(to, text, threadTs)).ts}`);
+    if (ts !== undefined) await slack.edit(to, ts, text, blocks);
+    else console.log(`SENT ${(await slack.post(to, text, threadTs, blocks)).ts}`);
   } else if (platform === "telegram") {
     // Number("telegram:-1001/42") is NaN, and the Telegram target drops a falsy threadId, so a bad --thread
     // would post to the group's General topic. A flag given empty (--thread "$UNSET") is refused too: no topic

@@ -1,4 +1,5 @@
 /** dori ask: a question with Slack controls; `dori inbound slack --socket` hears the answer. */
+import { bodyOf } from "./cli-body.ts";
 import { type Command, die } from "./cli-context.ts";
 import { slackClient } from "./cli-messenger.ts";
 import {
@@ -32,18 +33,30 @@ const cancel: Command = async ({ positionals, config }) => {
   console.log(`CANCELLED ${id}`);
 };
 
+/** `--option "LABEL::one-line note"`: the note is shown with the option, the label stays what is answered. */
+const splitNote = (option: string): [string, string] => {
+  const at = option.indexOf("::");
+  return at < 0 ? [option.trim(), ""] : [option.slice(0, at).trim(), option.slice(at + 2).trim()];
+};
+
 const ask: Command = async (cli) => {
   const { key, need, opt, strings, values, config } = cli;
   if (key === "cancel") return await cancel(cli);
   if (key !== "slack") die("ask needs slack or cancel");
   const kind = need("kind");
   if (!isKind(kind)) die(`--kind must be one of ${ASK_KINDS.join(", ")}`);
+  const labelled = strings("option").map(splitNote);
+  const notes = labelled.map(([, note]) => note);
+  const recommend = opt("recommend");
   const spec: AskSpec = {
     id: opt("id") || `ask-${realClock.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     kind: kind as AskKind,
     question: need("question"),
-    options: strings("option").map((o) => o.trim()),
+    options: labelled.map(([label]) => label),
     allowOther: values["allow-other"] === true,
+    body: await bodyOf(cli, true),
+    notes: notes.some(Boolean) ? notes : undefined,
+    recommend: values["recommend"] === undefined ? undefined : Number(recommend) - 1,
   };
   const timeout = opt("timeout");
   const timeoutS = timeout === undefined ? undefined : Number(timeout);

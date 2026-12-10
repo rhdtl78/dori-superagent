@@ -1,0 +1,135 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { withState } from "./fakes.ts";
+
+// #15: `dori send slack --body-file` and `dori ask slack --body` post paragraphs and lists as blocks.
+const cli = join(import.meta.dir, "../src/cli.ts");
+const stub = join(import.meta.dir, "slack-stub.ts");
+let state: ReturnType<typeof withState>;
+beforeEach(() => {
+  state = withState();
+  writeFileSync(
+    join(state.dir, "config.json"),
+    JSON.stringify({ stateDir: state.dir, defaultCwd: state.dir, hooks: {} }),
+  );
+  writeFileSync(join(state.dir, "slack-threads.json"), "[]");
+});
+afterEach(() => state.done());
+
+const dori = async (args: string[], stdin?: string) => {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("DORI_")));
+  const proc = Bun.spawn([process.execPath, "--preload", stub, cli, ...args], {
+    env: {
+      ...env,
+      DORI_CONFIG: join(state.dir, "config.json"),
+      DORI_STATE_DIR: state.dir,
+      DORI_SLACK_TOKEN: "xoxb-test",
+      DORI_TEST_FETCH_LOG: join(state.dir, "fetch.jsonl"),
+    },
+    stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err, code] = [
+    await new Response(proc.stdout).text(),
+    await new Response(proc.stderr).text(),
+    await proc.exited,
+  ];
+  return { out: out.trim(), err: err.trim(), code };
+};
+
+const posted = (method: string): Record<string, unknown>[] => {
+  const log = join(state.dir, "fetch.jsonl");
+  if (!existsSync(log)) return [];
+  return readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as { method: string; body: Record<string, unknown> })
+    .filter((r) => r.method === method)
+    .map((r) => r.body);
+};
+const sections = (body: Record<string, unknown> | undefined) =>
+  ((body?.["blocks"] ?? []) as { text?: { text: string } }[]).map((b) => b.text?.text);
+
+test("send --body-file posts its paragraphs as section blocks, with the converted text as the fallback", async () => {
+  const file = join(state.dir, "body.md");
+  writeFileSync(file, "**Result**: 2 findings\n\n- one\n- two\n");
+  const r = await dori(["send", "slack", "--to", "C1", "--body-file", file]);
+  expect(r).toMatchObject({ out: "SENT 500.1", code: 0 });
+  const [message] = posted("chat.postMessage");
+  expect(sections(message)).toEqual(["*Result*: 2 findings", "• one\n• two"]);
+  expect(message?.["text"]).toBe("*Result*: 2 findings\n\n• one\n• two");
+});
+
+test("send --body-file - reads stdin, --text stays the fallback and --edit updates the blocks", async () => {
+  const r = await dori(
+    ["send", "slack", "--to", "C1", "--body-file", "-", "--text", "short", "--edit", "9.9"],
+    "A\n\nB",
+  );
+  expect(r.code).toBe(0);
+  const [update] = posted("chat.update");
+  expect(sections(update)).toEqual(["A", "B"]);
+  expect(update).toMatchObject({ ts: "9.9", text: "short" });
+});
+
+test("send without --body-file still posts the --text alone, and refuses an empty or missing body before any call", async () => {
+  expect((await dori(["send", "slack", "--to", "C1", "--text", "hello"])).out).toBe("SENT 500.1");
+  expect(posted("chat.postMessage")[0]).toEqual({ channel: "C1", text: "hello" });
+  const empty = await dori(["send", "slack", "--to", "C1", "--body-file", "-"], "  \n");
+  expect(empty).toMatchObject({ code: 1, err: "--body-file (stdin) is empty" });
+  const missing = await dori(["send", "slack", "--to", "C1", "--body-file", join(state.dir, "none.md")]);
+  expect(missing.code).toBe(1);
+  expect((await dori(["send", "slack", "--to", "C1"])).err).toBe("--text is required");
+  expect(posted("chat.postMessage").length).toBe(1);
+});
+
+test("ask posts the body, notes and recommended option in one message, and refuses a bad --recommend unposted", async () => {
+  const r = await dori([
+    "ask",
+    "slack",
+    "--to",
+    "C1",
+    "--kind",
+    "choice",
+    "--id",
+    "q1",
+    "--question",
+    "Apply?",
+    "--body",
+    "Scope: 3 files\n\n- risk: low",
+    "--option",
+    "Apply::merge now",
+    "--option",
+    "Wait",
+    "--recommend",
+    "1",
+  ]);
+  expect(r).toMatchObject({ out: "ASKED q1 500.1", code: 0 });
+  const [update] = posted("chat.update");
+  expect(sections(update).slice(0, 4)).toEqual([
+    "*Apply?*",
+    "Scope: 3 files",
+    "• risk: low",
+    "*1. Apply* (recommended)\nmerge now\n*2. Wait*",
+  ]);
+  const bad = await dori([
+    "ask",
+    "slack",
+    "--to",
+    "C1",
+    "--kind",
+    "choice",
+    "--question",
+    "Q",
+    "--option",
+    "a",
+    "--option",
+    "b",
+    "--recommend",
+    "3",
+  ]);
+  expect(bad).toMatchObject({ code: 1, err: "--recommend must be an option number from 1 to 2" });
+  expect(posted("chat.postMessage").length).toBe(1);
+});

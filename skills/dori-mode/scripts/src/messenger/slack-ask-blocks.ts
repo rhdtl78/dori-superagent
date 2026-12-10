@@ -3,6 +3,9 @@
  * text, approve or deny) and the message it becomes once answered or cancelled. Every block and action id carries the
  * ask id (`dori_ask:<id>:<part>`), so a click maps back to its question without guessing.
  */
+import { describeOption, hasOptionInfo, optionInfoProblem, optionListBlock } from "./slack-ask-options.ts";
+import { type Block, bodyProblem, mrkdwnBlocks } from "./slack-mrkdwn.ts";
+
 export const ASK_KINDS = ["choice", "multi", "text", "approve"] as const;
 export type AskKind = (typeof ASK_KINDS)[number];
 
@@ -12,6 +15,9 @@ export type AskSpec = {
   readonly question: string;
   readonly options: readonly string[];
   readonly allowOther: boolean;
+  readonly body?: string | undefined;
+  readonly notes?: readonly string[] | undefined;
+  readonly recommend?: number | undefined;
 };
 export type AskPlace = { readonly channel: string; readonly ts: string };
 /** Stored before the message is posted, so the id is taken once; `posted` is where Slack put the message. */
@@ -30,8 +36,6 @@ export type AskOutcome =
   | { readonly answer: AskAnswer; readonly user: string; readonly at: string }
   | { readonly cancelled: true; readonly at: string };
 
-type Block = Record<string, unknown>;
-
 const PREFIX = "dori_ask";
 /** Slack's limits: 5 buttons read well in a row, a static_select holds 100 options, checkboxes 10, a label 75 chars. */
 const MAX_BUTTONS = 5;
@@ -49,22 +53,33 @@ export const parseAskActionId = (actionId: string): { readonly id: string; reado
   return prefix === PREFIX && id && ID.test(id) && part.length ? { id, part: part.join(":") } : undefined;
 };
 
+const listsOptions = (spec: AskSpec): boolean => spec.kind === "choice" && spec.options.length <= MAX_BUTTONS;
+
 export const askProblem = (spec: AskSpec): string | undefined => {
   const { kind, options } = spec;
   if (!ID.test(spec.id)) return "--id must be 1-64 letters, digits, - or _";
   if (!spec.question.trim()) return "--question is empty";
   if (spec.question.length > MAX_QUESTION) return `--question is longer than ${MAX_QUESTION} characters`;
   if (spec.allowOther && kind !== "choice") return "--allow-other is for --kind choice only";
-  if (kind === "text" || kind === "approve") return options.length ? `--kind ${kind} takes no --option` : undefined;
+  const body = spec.body === undefined ? undefined : bodyProblem(spec.body);
+  if (body) return `--body: ${body}`;
+  if (kind === "text" || kind === "approve") {
+    if (options.length) return `--kind ${kind} takes no --option`;
+    return spec.recommend === undefined ? undefined : `--kind ${kind} takes no --recommend`;
+  }
   const [min, max] = kind === "choice" ? [2, MAX_SELECT] : [1, MAX_CHECKBOXES];
   if (options.length < min || options.length > max) return `--kind ${kind} needs ${min} to ${max} --option values`;
   if (options.some((o) => !o.trim() || o.length > MAX_LABEL)) return `each --option needs 1 to ${MAX_LABEL} characters`;
   if (new Set(options).size !== options.length) return "--option values must differ";
-  return undefined;
+  return optionInfoProblem(spec, listsOptions(spec));
 };
 
 const plain = (text: string) => ({ type: "plain_text", text, emoji: true });
-const optionsOf = (labels: readonly string[]) => labels.map((label, i) => ({ text: plain(label), value: String(i) }));
+const optionsOf = (spec: AskSpec) =>
+  spec.options.map((label, i) => {
+    const description = describeOption(spec, i);
+    return { text: plain(label), value: String(i), ...(description ? { description: plain(description) } : {}) };
+  });
 const button = (id: string, part: string, label: string, style?: "primary" | "danger"): Block => ({
   type: "button",
   action_id: askActionId(id, part),
@@ -89,14 +104,18 @@ const input = (id: string, part: string, label: string, element: Block, optional
 const questionBlock = (spec: AskSpec): Block => ({
   type: "section",
   block_id: askActionId(spec.id, "question"),
-  text: { type: "mrkdwn", text: spec.question },
+  text: { type: "mrkdwn", text: spec.body === undefined ? spec.question : `*${spec.question}*` },
 });
+const headBlocks = (spec: AskSpec): Block[] => [
+  questionBlock(spec),
+  ...(spec.body === undefined ? [] : mrkdwnBlocks(spec.body)),
+];
 
 const controls = (spec: AskSpec): Block[] => {
   const { id, options } = spec;
   if (spec.kind === "multi")
     return [
-      input(id, "checks", "Pick one or more", { type: "checkboxes", options: optionsOf(options) }),
+      input(id, "checks", "Pick one or more", { type: "checkboxes", options: optionsOf(spec) }),
       actions(id, "submit-row", [button(id, "submit", "Submit", "primary")]),
     ];
   if (spec.kind === "text")
@@ -111,13 +130,13 @@ const controls = (spec: AskSpec): Block[] => {
     ];
   const pick =
     options.length <= MAX_BUTTONS
-      ? options.map((label, i) => button(id, `choice:${i}`, label))
+      ? options.map((label, i) => button(id, `choice:${i}`, label, spec.recommend === i ? "primary" : undefined))
       : [
           {
             type: "static_select",
             action_id: askActionId(id, "select"),
             placeholder: plain("Choose one"),
-            options: optionsOf(options),
+            options: optionsOf(spec),
           },
         ];
   const other = spec.allowOther
@@ -126,18 +145,19 @@ const controls = (spec: AskSpec): Block[] => {
         actions(id, "other-row", [button(id, "other", "Send other")]),
       ]
     : [];
-  return [actions(id, "choices", pick), ...other];
+  const list = listsOptions(spec) && hasOptionInfo(spec) ? [optionListBlock(spec)] : [];
+  return [...list, actions(id, "choices", pick), ...other];
 };
 
 /** The question alone, posted first: its controls are added once the message's place is recorded. */
 export const askPlaceholder = (spec: AskSpec): { readonly text: string; readonly blocks: readonly Block[] } => ({
   text: spec.question,
-  blocks: [questionBlock(spec)],
+  blocks: headBlocks(spec),
 });
 
 export const askMessage = (spec: AskSpec): { readonly text: string; readonly blocks: readonly Block[] } => ({
   text: spec.question,
-  blocks: [questionBlock(spec), ...controls(spec)],
+  blocks: [...headBlocks(spec), ...controls(spec)],
 });
 
 /** Owner text and labels are shown as typed, never as Slack markup or a mention. */
@@ -169,7 +189,7 @@ export const settledMessage = (
         ? `${ask.question} (answered: ${answerSummary(outcome.answer)})`
         : `${ask.question} (cancelled)`,
     blocks: [
-      questionBlock(ask),
+      ...headBlocks(ask),
       { type: "section", block_id: askActionId(ask.id, "outcome"), text: { type: "mrkdwn", text: shown } },
       { type: "context", elements: [{ type: "mrkdwn", text: by }] },
     ],
