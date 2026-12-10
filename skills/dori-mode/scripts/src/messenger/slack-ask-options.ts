@@ -1,5 +1,5 @@
 /**
- * What `dori ask` shows for each option of a radio or checkbox list: its label with a recommended marker as the option
+ * What `dori ask` shows for each option of a radio, checkbox or dropdown list: its label with a recommended marker as the option
  * text and a one-line note as its description. Slack wraps both but cuts each at 75 characters, so a longer one is
  * refused instead of being cut off.
  */
