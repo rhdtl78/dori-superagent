@@ -61,7 +61,7 @@ test("an answer from another surface is stored with via, in option order, and re
   await first.relay();
   await second.relay();
   await first.relay();
-  expect(first.lines).toEqual(['INBOUND_ANSWER m1 multi {"choices":["H1","H3"]} D1 500.1']);
+  expect(first.lines).toEqual(['INBOUND_ANSWER m1 multi {"choices":["H1","H3"],"via":"toss-front"} D1 500.1']);
   expect(second.lines).toEqual([]);
   expect(first.calls).toHaveLength(1);
   expect(first.calls[0]).toMatchObject({ method: "chat.update", params: { channel: "D1", ts: "500.1" } });
@@ -95,12 +95,24 @@ test("a settled, unposted or unknown ask and an answer outside the ask's options
   expect(store.outcome("a1")).toMatchObject({ user: "U_OWNER", answer: { decision: "deny" } });
 });
 
-test("a Slack click's outcome, which has no via, is never relayed again", async () => {
+test("a Slack click's outcome is never read by the relay, and a click that wins the race is closed silently", async () => {
   const store = new AskStore(state.dir);
   store.reserve(ask({ id: "a1", kind: "approve", options: [] }));
+  store.reserve(ask({ id: "a2", kind: "approve", options: [] }));
   store.settle("a1", { answer: { decision: "approve", reason: "" }, user: "U_OWNER", at: "2026-12-11T12:30:00.000Z" });
+  const read: string[] = [];
+  const outcome = store.outcome.bind(store);
+  store.outcome = (id) => {
+    read.push(id);
+    return outcome(id);
+  };
+  store.markVia("a2", "toss-front");
+  store.settle("a2", { answer: { decision: "deny", reason: "" }, user: "U_OWNER", at: "2026-12-11T12:31:00.000Z" });
   const { lines, calls, relay } = relayer(store);
+  expect(store.unrelayed()).toEqual(["a2"]);
   await relay();
+  await relay();
+  expect(read).toEqual(["a2"]);
   expect(store.unrelayed()).toEqual([]);
   expect(lines).toEqual([]);
   expect(calls).toEqual([]);

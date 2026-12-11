@@ -1,6 +1,6 @@
 /**
  * Answers given outside Slack (`dori ask answer --via`, e.g. the owner's kiosk): settled once with the surface recorded,
- * never as a Slack user, then relayed by `dori inbound slack` with the same INBOUND_ANSWER line a click prints.
+ * never as a Slack user, then relayed by `dori inbound slack` with the INBOUND_ANSWER line a click prints plus `via`.
  */
 import { type Clock, iso } from "../run.ts";
 import { type AskAnswer, type AskOutcome, type AskRecord, isAskId, settledMessage } from "./slack-ask-blocks.ts";
@@ -42,26 +42,31 @@ export const answerElsewhere = (
   const ask = store.read(id);
   if (!ask) throw new AskAnswerError(`no stored question ${id}`);
   if (!ask.posted) throw new AskAnswerError(`ask ${id} is still being posted`);
+  if (store.outcome(id)) throw new AskAnswerError(`${id} is already settled`);
   const problem = answerProblem(ask, answer);
   if (problem) throw new AskAnswerError(problem);
   const ordered = "choices" in answer ? { choices: ask.options.filter((o) => answer.choices.includes(o)) } : answer;
   const outcome: AskOutcome = { answer: ordered, user: via, via, at: iso(clock) };
+  // Marked first: a crash after the settle still leaves it for the relay; a click that settles first is skipped there.
+  store.markVia(id, via);
   if (!store.settle(id, outcome)) throw new AskAnswerError(`${id} is already settled`);
   return outcome;
 };
 
 /**
- * Relays answers settled by `answerElsewhere`: the same INBOUND_ANSWER line a click prints, then the message shown
- * answered. The relayed marker is taken before the line, so two inbounds or a restart never relay one answer twice; a
- * failed chat.update leaves the answer relayed and is noted, as with a click.
+ * Relays answers settled by `answerElsewhere`: the INBOUND_ANSWER line a click prints, its JSON carrying `via`, then the
+ * message shown answered. The relayed marker is taken before the line, so two inbounds or a restart never relay one
+ * answer twice; a failed chat.update leaves the answer relayed and is noted, as with a click. An ask marked but settled
+ * by a click first is closed silently, and one marked but not settled yet waits for the next tick.
  */
 export const relayAnswersElsewhere = (deps: Omit<AskDeps, "ownerId">) => async (): Promise<void> => {
   for (const id of deps.store.unrelayed()) {
     const ask = deps.store.read(id);
     const outcome = deps.store.outcome(id);
-    if (!ask?.posted || !outcome || !("answer" in outcome)) continue;
+    if (!ask?.posted || !outcome) continue;
     if (!deps.store.markRelayed(id, iso(deps.clock))) continue;
-    deps.print(askAnswerLine(ask, ask.posted, outcome.answer));
+    if (!("answer" in outcome) || outcome.via === undefined) continue;
+    deps.print(askAnswerLine(ask, ask.posted, { ...outcome.answer, via: outcome.via }));
     await deps.slack
       .call("chat.update", { ...ask.posted, ...settledMessage(ask, outcome) })
       .catch((e: unknown) =>

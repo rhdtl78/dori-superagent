@@ -94,7 +94,12 @@ export class AskStore {
     return createOnce(this.file(id, ".relayed"), { at });
   }
 
-  /** Asks answered outside Slack (`via`) whose answer no inbound has relayed yet. */
+  /** Taken before an answer from another surface settles, so the relay lists only these and never a click's outcome. */
+  markVia(id: string, via: string): void {
+    createOnce(this.file(id, ".via"), { via });
+  }
+
+  /** Asks marked as answered outside Slack that no inbound has relayed yet; outcome files are not read here. */
   unrelayed(): string[] {
     let files: string[];
     try {
@@ -105,13 +110,9 @@ export class AskStore {
     }
     const relayed = new Set(files.filter((f) => f.endsWith(".relayed")).map((f) => f.slice(0, -".relayed".length)));
     return files
-      .filter((f) => f.endsWith(".outcome.json"))
-      .map((f) => f.slice(0, -".outcome.json".length))
-      .filter((id) => isAskId(id) && !relayed.has(id))
-      .filter((id) => {
-        const outcome = this.outcome(id);
-        return outcome !== undefined && "answer" in outcome && outcome.via !== undefined;
-      });
+      .filter((f) => f.endsWith(".via"))
+      .map((f) => f.slice(0, -".via".length))
+      .filter((id) => isAskId(id) && !relayed.has(id));
   }
 }
 
@@ -168,7 +169,7 @@ const answerOf = (
   return picked.length ? { choices: picked.map((i) => ask.options[i] as string) } : "empty";
 };
 
-export const askAnswerLine = (ask: AskRecord, at: AskPlace, answer: AskAnswer): string =>
+export const askAnswerLine = (ask: AskRecord, at: AskPlace, answer: AskAnswer & { readonly via?: string }): string =>
   `INBOUND_ANSWER ${ask.id} ${ask.kind} ${JSON.stringify(answer)} ${at.channel} ${at.ts}`;
 
 export type AskDeps = {

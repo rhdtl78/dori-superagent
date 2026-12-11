@@ -217,7 +217,7 @@ test("ask answer settles a waiting ask from another surface; inbound relays it o
   inbound.kill();
   const out = await stdout.all();
   expect(out.split("\n").filter((l) => l.startsWith("INBOUND_ANSWER"))).toEqual([
-    'INBOUND_ANSWER d1 approve {"decision":"deny","reason":"not on Friday"} D1 500.1',
+    'INBOUND_ANSWER d1 approve {"decision":"deny","reason":"not on Friday","via":"toss-front"} D1 500.1',
   ]);
   const answered = calls("chat.update").filter((u) => String(u["text"]).includes("(answered:"));
   expect(answered).toHaveLength(1);
