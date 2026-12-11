@@ -19,6 +19,7 @@ import {
   parseAskActionId,
   settledMessage,
 } from "./slack-ask-blocks.ts";
+import { cancelByOwner } from "./slack-ask-cancel.ts";
 import type { Slack } from "./slack.ts";
 
 const readJson = <T>(file: string): T | undefined => {
@@ -183,7 +184,7 @@ export type AskDeps = {
 
 /**
  * Handles one `interactive` Socket Mode payload. Only an owner's click on an open ask, in the message it was posted
- * as, settles it: the line is printed once the outcome file exists, then the message is updated, so a failed
+ * as, settles it (an answer, or his cancel button): the line is printed once the outcome file exists, then the message is updated, so a failed
  * chat.update never loses the answer. `dori ask` adds the controls only after recording where the message landed, so
  * an ask with no `posted` place has nothing to click yet.
  */
@@ -206,6 +207,7 @@ export const answerSlackAsk =
       return deps.note(`dori ask: a click on ${ref.id} came from another message (${channel} ${ts}); ignored`);
     const at: AskPlace = ask.posted;
     if (deps.store.outcome(ref.id)) return deps.note(`dori ask: ${ref.id} is already settled; click ignored`);
+    if (ref.part === "cancel") return await cancelByOwner(deps, ask, at, user);
     const answer = answerOf(ask, ref.part, action, payload);
     if (answer === undefined) return deps.note(`dori ask: ${ref.id} has no control ${ref.part}; click ignored`);
     if (answer === "empty") {

@@ -11,6 +11,7 @@ import {
   askPlaceholder,
   askProblem,
   isAskId,
+  ownerCancelled,
   settledMessage,
 } from "./messenger/slack-ask-blocks.ts";
 import { AskStore, waitForOutcome } from "./messenger/slack-ask.ts";
@@ -20,7 +21,7 @@ import { iso, realClock } from "./run.ts";
 
 const isKind = (kind: string): kind is AskKind => (ASK_KINDS as readonly string[]).includes(kind);
 
-/** Settles the ask as cancelled; run again after a failed chat.update, it repeats only the update. */
+/** The lead's cancel; run again after a failed chat.update, it repeats only the update. */
 const cancel: Command = async ({ positionals, config }) => {
   const id = positionals[1] ?? die("ask cancel needs the ask id");
   if (!isAskId(id)) die(`not an ask id: ${id}`);
@@ -28,28 +29,32 @@ const cancel: Command = async ({ positionals, config }) => {
   const ask = store.read(id) ?? die(`no stored question ${id}`);
   const posted = ask.posted ?? die(`ask ${id} is still being posted; cancel it once ASKED is printed`);
   const slack = slackClient();
-  if (!store.outcome(id)) store.settle(id, { cancelled: true, at: iso(realClock) });
+  if (!store.outcome(id)) store.settle(id, { cancelled: true, by: "lead", at: iso(realClock) });
   const outcome = store.outcome(id) ?? die(`ask ${id} has no outcome after cancelling`);
   if (!("cancelled" in outcome)) die(`${id} is already answered`);
   await slack.call("chat.update", { ...posted, ...settledMessage(ask, outcome) });
   console.log(`CANCELLED ${id}`);
 };
 
-/** Answers an open ask from another surface; `dori inbound slack` then relays it like a click. */
-const answer: Command = async ({ positionals, strings, need, config }) => {
+/** Answers, or with --cancel declines, an open ask from another surface; `dori inbound slack` relays it like a click. */
+const answer: Command = async ({ positionals, strings, need, values, config }) => {
   const id = positionals[1] ?? die("ask answer needs the ask id");
   const store = new AskStore(config.stateDir);
   const kind = store.read(id)?.kind;
   const choices = strings("choice");
-  const given =
-    kind === "approve"
+  const cancelling = values["cancel"] === true;
+  if (cancelling && ["decision", "reason", "choice", "text"].some((f) => values[f] !== undefined))
+    die("--cancel takes no answer");
+  const given = cancelling
+    ? ("cancel" as const)
+    : kind === "approve"
       ? { decision: need("decision") as "approve" | "deny", reason: (strings("reason")[0] ?? "").trim() }
       : kind === "text"
         ? { text: need("text") }
         : kind === "choice"
           ? { choice: choices.length === 1 ? (choices[0] as string) : die("a choice ask takes exactly one --choice") }
           : { choices };
-  if ("decision" in given && given.decision !== "approve" && given.decision !== "deny")
+  if (given !== "cancel" && "decision" in given && given.decision !== "approve" && given.decision !== "deny")
     die("--decision must be approve or deny");
   try {
     answerElsewhere(store, id, given, need("via"), realClock);
@@ -57,7 +62,7 @@ const answer: Command = async ({ positionals, strings, need, config }) => {
     if (e instanceof AskAnswerError) die(e.message);
     throw e;
   }
-  console.log(`ANSWERED ${id}`);
+  console.log(cancelling ? `CANCELLED ${id}` : `ANSWERED ${id}`);
 };
 
 /** `--option-note N=TEXT`: a one-line note shown with option N (1-based); the option's label stays what is answered. */
@@ -139,6 +144,7 @@ const ask: Command = async (cli) => {
   if (values["wait"] !== true) return;
   const outcome = await waitForOutcome(store, spec.id, realClock, timeoutS === undefined ? undefined : timeoutS * 1000);
   if (!outcome) die(`TIMEOUT ${spec.id}`, 2);
+  else if (ownerCancelled(outcome)) die(`CANCELLED_BY_OWNER ${spec.id}`, 4);
   else if ("cancelled" in outcome) die(`CANCELLED ${spec.id}`, 3);
   else console.log(JSON.stringify(outcome.answer));
 };

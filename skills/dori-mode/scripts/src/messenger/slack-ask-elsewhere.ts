@@ -1,10 +1,11 @@
 /**
- * Answers given outside Slack (`dori ask answer --via`, e.g. the owner's kiosk): settled once with the surface recorded,
- * never as a Slack user, then relayed by `dori inbound slack` with the INBOUND_ANSWER line a click prints plus `via`.
+ * Answers and owner cancels given outside Slack (`dori ask answer --via`, e.g. the owner's kiosk): settled once with the
+ * surface recorded, never as a Slack user, then relayed by `dori inbound slack` with the line a click prints plus `via`.
  */
 import { type Clock, iso } from "../run.ts";
 import { type AskAnswer, type AskOutcome, type AskRecord, isAskId, settledMessage } from "./slack-ask-blocks.ts";
 import { type AskDeps, type AskStore, askAnswerLine } from "./slack-ask.ts";
+import { askCancelledLine } from "./slack-ask-cancel.ts";
 
 export class AskAnswerError extends Error {}
 
@@ -26,14 +27,14 @@ const answerProblem = (ask: AskRecord, answer: AskAnswer): string | undefined =>
 };
 
 /**
- * Settles an open, posted ask with an answer given on another surface (`via`, e.g. a kiosk), never as a Slack user:
- * the outcome records the surface, and `dori inbound slack` relays it like a click. Throws AskAnswerError when the ask is
- * unknown, not posted yet, already settled, or the answer does not fit it.
+ * Settles an open, posted ask with an answer, or the owner's "cancel", given on another surface (`via`, e.g. a kiosk),
+ * never as a Slack user: the outcome records the surface, and `dori inbound slack` relays it like a click. Throws
+ * AskAnswerError when the ask is unknown, not posted yet, already settled, or the answer does not fit it.
  */
 export const answerElsewhere = (
   store: AskStore,
   id: string,
-  answer: AskAnswer,
+  answer: AskAnswer | "cancel",
   via: string,
   clock: Clock,
 ): AskOutcome => {
@@ -43,10 +44,14 @@ export const answerElsewhere = (
   if (!ask) throw new AskAnswerError(`no stored question ${id}`);
   if (!ask.posted) throw new AskAnswerError(`ask ${id} is still being posted`);
   if (store.outcome(id)) throw new AskAnswerError(`${id} is already settled`);
-  const problem = answerProblem(ask, answer);
-  if (problem) throw new AskAnswerError(problem);
-  const ordered = "choices" in answer ? { choices: ask.options.filter((o) => answer.choices.includes(o)) } : answer;
-  const outcome: AskOutcome = { answer: ordered, user: via, via, at: iso(clock) };
+  let outcome: AskOutcome;
+  if (answer === "cancel") outcome = { cancelled: true, by: "owner", via, at: iso(clock) };
+  else {
+    const problem = answerProblem(ask, answer);
+    if (problem) throw new AskAnswerError(problem);
+    const ordered = "choices" in answer ? { choices: ask.options.filter((o) => answer.choices.includes(o)) } : answer;
+    outcome = { answer: ordered, user: via, via, at: iso(clock) };
+  }
   // Marked first: a crash after the settle still leaves it for the relay; a click that settles first is skipped there.
   store.markVia(id, via);
   if (!store.settle(id, outcome)) throw new AskAnswerError(`${id} is already settled`);
@@ -54,10 +59,11 @@ export const answerElsewhere = (
 };
 
 /**
- * Relays answers settled by `answerElsewhere`: the INBOUND_ANSWER line a click prints, its JSON carrying `via`, then the
- * message shown answered. The relayed marker is taken before the line, so two inbounds or a restart never relay one
- * answer twice; a failed chat.update leaves the answer relayed and is noted, as with a click. An ask marked but settled
- * by a click first is closed silently, and one marked but not settled yet waits for the next tick.
+ * Relays outcomes settled by `answerElsewhere`: the INBOUND_ANSWER or INBOUND_CANCELLED line a click prints, its JSON
+ * carrying `via`, then the message shown settled. The relayed marker is taken before the line, so two inbounds or a
+ * restart never relay one outcome twice; a failed chat.update leaves it relayed and is noted, as with a click. An ask
+ * marked but settled first by a click or the lead's cancel (no `via`) is closed silently, and one marked but not
+ * settled yet waits for the next tick.
  */
 export const relayAnswersElsewhere = (deps: Omit<AskDeps, "ownerId">) => async (): Promise<void> => {
   for (const id of deps.store.unrelayed()) {
@@ -65,8 +71,12 @@ export const relayAnswersElsewhere = (deps: Omit<AskDeps, "ownerId">) => async (
     const outcome = deps.store.outcome(id);
     if (!ask?.posted || !outcome) continue;
     if (!deps.store.markRelayed(id, iso(deps.clock))) continue;
-    if (!("answer" in outcome) || outcome.via === undefined) continue;
-    deps.print(askAnswerLine(ask, ask.posted, { ...outcome.answer, via: outcome.via }));
+    if (outcome.via === undefined) continue;
+    deps.print(
+      "answer" in outcome
+        ? askAnswerLine(ask, ask.posted, { ...outcome.answer, via: outcome.via })
+        : askCancelledLine(ask, ask.posted, outcome.via),
+    );
     await deps.slack
       .call("chat.update", { ...ask.posted, ...settledMessage(ask, outcome) })
       .catch((e: unknown) =>

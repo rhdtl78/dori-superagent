@@ -32,10 +32,22 @@ export type AskAnswer =
   | { readonly choices: readonly string[] }
   | { readonly text: string }
   | { readonly decision: "approve" | "deny"; readonly reason: string };
-/** `via` names the surface that answered outside Slack (`dori ask answer --via`); a Slack click leaves it out. */
+/**
+ * `via` names the surface that answered or cancelled outside Slack (`dori ask answer --via`); a Slack click leaves it
+ * out. `by` is who cancelled: the owner (his Slack click or a surface) or the lead (`dori ask cancel`). A cancel written
+ * before `by` existed has none and was the lead's.
+ */
 export type AskOutcome =
   | { readonly answer: AskAnswer; readonly user: string; readonly at: string; readonly via?: string }
-  | { readonly cancelled: true; readonly at: string };
+  | {
+      readonly cancelled: true;
+      readonly at: string;
+      readonly by?: "owner" | "lead";
+      readonly user?: string;
+      readonly via?: string;
+    };
+
+export const ownerCancelled = (outcome: AskOutcome): boolean => "cancelled" in outcome && outcome.by === "owner";
 
 const PREFIX = "dori_ask";
 /** Slack's limits: radio buttons and checkboxes hold 10 options, a static_select 100; an option's text is 75 chars. */
@@ -115,9 +127,22 @@ const headBlocks = (spec: AskSpec): Block[] => [
   ...(spec.body === undefined ? [] : mrkdwnBlocks(spec.body)),
 ];
 
+/** Owner-only like every control; Slack shows the confirm dialog before the click is sent, so a slip settles nothing. */
+const cancelButton = (id: string): Block => ({
+  ...button(id, "cancel", "취소(답 안 함)"),
+  confirm: {
+    title: plain("이 질문에 답하지 않을까요?"),
+    text: plain("질문을 닫고, 이 답을 기다리던 작업은 진행하지 않습니다."),
+    confirm: plain("답 안 함"),
+    deny: plain("돌아가기"),
+    style: "danger",
+  },
+});
+
 const controls = (spec: AskSpec): Block[] => {
   const { id, options } = spec;
-  const submit = actions(id, "submit-row", [button(id, "submit", "Submit", "primary")]);
+  const cancel = cancelButton(id);
+  const submit = actions(id, "submit-row", [button(id, "submit", "Submit", "primary"), cancel]);
   if (spec.kind === "multi")
     return [input(id, "checks", "Pick one or more", { type: "checkboxes", options: optionsOf(spec) }), submit];
   if (spec.kind === "text")
@@ -125,7 +150,11 @@ const controls = (spec: AskSpec): Block[] => {
   if (spec.kind === "approve")
     return [
       input(id, "reason", "Reason (optional)", { type: "plain_text_input" }, true),
-      actions(id, "decision", [button(id, "approve", "Approve", "primary"), button(id, "deny", "Deny", "danger")]),
+      actions(id, "decision", [
+        button(id, "approve", "Approve", "primary"),
+        button(id, "deny", "Deny", "danger"),
+        cancel,
+      ]),
     ];
   const other = spec.allowOther
     ? [
@@ -141,7 +170,7 @@ const controls = (spec: AskSpec): Block[] => {
     placeholder: plain("Choose one"),
     options: optionsOf(spec),
   };
-  return [actions(id, "choices", [select]), ...other];
+  return [actions(id, "choices", [select, cancel]), ...other];
 };
 
 /** The question alone, posted first: its controls are added once the message's place is recorded. */
@@ -171,18 +200,32 @@ export const settledMessage = (
   ask: AskSpec,
   outcome: AskOutcome,
 ): { readonly text: string; readonly blocks: readonly Block[] } => {
+  const byOwner = ownerCancelled(outcome);
   const shown =
     "answer" in outcome
       ? `*Answered:* ${literal(answerSummary(outcome.answer)).slice(0, MAX_SHOWN)}`
-      : "*Cancelled*: no answer is needed any more.";
+      : byOwner
+        ? "*답 안 함*: 오너가 답하지 않기로 함"
+        : "*Cancelled*: no answer is needed any more.";
+  const surface = outcome.via ? literal(outcome.via) : undefined;
   const who =
-    "answer" in outcome ? (outcome.via ? `${literal(outcome.via)}에서 응답` : `<@${outcome.user}>`) : undefined;
+    "answer" in outcome
+      ? surface
+        ? `${surface}에서 응답`
+        : `<@${outcome.user}>`
+      : surface
+        ? `${surface}에서 취소`
+        : outcome.user
+          ? `<@${outcome.user}>`
+          : undefined;
   const by = who ? `${who} · ${when(outcome.at)}` : when(outcome.at);
   return {
     text:
       "answer" in outcome
         ? `${ask.question} (answered: ${answerSummary(outcome.answer)})`
-        : `${ask.question} (cancelled)`,
+        : byOwner
+          ? `${ask.question} (오너가 답하지 않기로 함)`
+          : `${ask.question} (cancelled)`,
     blocks: [
       ...headBlocks(ask),
       { type: "section", block_id: askActionId(ask.id, "outcome"), text: { type: "mrkdwn", text: shown } },

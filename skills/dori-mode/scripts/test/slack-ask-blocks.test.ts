@@ -31,9 +31,13 @@ test("a choice of up to 10 is a radio list with Submit, more is one static_selec
   expect(controls(spec())).toEqual([
     ["radio_buttons", "dori_ask:a1:choices"],
     ["button", "dori_ask:a1:submit"],
+    ["button", "dori_ask:a1:cancel"],
   ]);
   const eleven = spec({ options: Array.from({ length: 11 }, (_, i) => `o${i}`) });
-  expect(controls(eleven)).toEqual([["static_select", "dori_ask:a1:select"]]);
+  expect(controls(eleven)).toEqual([
+    ["static_select", "dori_ask:a1:select"],
+    ["button", "dori_ask:a1:cancel"],
+  ]);
   expect((blocks(eleven)[1]?.elements?.[0]?.options ?? []).length).toBe(11);
 });
 
@@ -41,6 +45,7 @@ test("--allow-other adds an optional text input and a Send other button under th
   expect(controls(spec({ allowOther: true }))).toEqual([
     ["radio_buttons", "dori_ask:a1:choices"],
     ["button", "dori_ask:a1:submit"],
+    ["button", "dori_ask:a1:cancel"],
     ["plain_text_input", "dori_ask:a1:other"],
     ["button", "dori_ask:a1:other"],
   ]);
@@ -51,17 +56,38 @@ test("multi is checkboxes plus Submit, text an input plus Submit, approve Approv
   expect(controls(spec({ kind: "multi", options: ["x", "y", "z"] }))).toEqual([
     ["checkboxes", "dori_ask:a1:checks"],
     ["button", "dori_ask:a1:submit"],
+    ["button", "dori_ask:a1:cancel"],
   ]);
   expect(controls(spec({ kind: "text", options: [] }))).toEqual([
     ["plain_text_input", "dori_ask:a1:text"],
     ["button", "dori_ask:a1:submit"],
+    ["button", "dori_ask:a1:cancel"],
   ]);
   const approve = blocks(spec({ kind: "approve", options: [] }));
   expect(approve[1]).toMatchObject({ type: "input", optional: true, block_id: "dori_ask:a1:reason" });
   expect(approve[2]?.elements?.map((e) => [e.action_id, e.style])).toEqual([
     ["dori_ask:a1:approve", "primary"],
     ["dori_ask:a1:deny", "danger"],
+    ["dori_ask:a1:cancel", undefined],
   ]);
+});
+
+// #19: every kind offers the owner a cancel button that Slack confirms before sending, and an owner's cancel reads as his.
+test("every kind has one confirmed cancel button; the owner's cancel is shown as his, the lead's as before", () => {
+  for (const kind of ["choice", "multi", "text", "approve"] as const) {
+    const s = spec({ kind, options: kind === "text" || kind === "approve" ? [] : ["x", "y"] });
+    const cancels = blocks(s).flatMap((b) => (b.elements ?? []).filter((e) => e.action_id === "dori_ask:a1:cancel"));
+    expect(cancels).toHaveLength(1);
+    expect(cancels[0]).toMatchObject({ text: { text: "취소(답 안 함)" }, confirm: { confirm: { text: "답 안 함" } } });
+  }
+  const at = "2026-12-11T08:00:00.000Z";
+  const owner = settledMessage(spec(), { cancelled: true, by: "owner", user: "U_OWNER", at });
+  expect(owner.text).toBe("Which branch? (오너가 답하지 않기로 함)");
+  expect(JSON.stringify(owner.blocks)).toContain("<@U_OWNER> · <!date^");
+  expect(JSON.stringify(owner.blocks)).not.toContain("dori_ask:a1:cancel");
+  const device = settledMessage(spec(), { cancelled: true, by: "owner", via: "toss-front", at });
+  expect(JSON.stringify(device.blocks)).toContain("toss-front에서 취소");
+  expect(settledMessage(spec(), { cancelled: true, by: "lead", at }).text).toBe("Which branch? (cancelled)");
 });
 
 test("a question Slack cannot show, or one whose options do not fit its kind, is refused before posting", () => {
