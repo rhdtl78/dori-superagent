@@ -1,0 +1,76 @@
+/**
+ * Answers given outside Slack (`dori ask answer --via`, e.g. the owner's kiosk): settled once with the surface recorded,
+ * never as a Slack user, then relayed by `dori inbound slack` with the INBOUND_ANSWER line a click prints plus `via`.
+ */
+import { type Clock, iso } from "../run.ts";
+import { type AskAnswer, type AskOutcome, type AskRecord, isAskId, settledMessage } from "./slack-ask-blocks.ts";
+import { type AskDeps, type AskStore, askAnswerLine } from "./slack-ask.ts";
+
+export class AskAnswerError extends Error {}
+
+const VIA = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/** Why `answer` cannot answer `ask`: it must be of the ask's kind and use only the ask's own options. */
+const answerProblem = (ask: AskRecord, answer: AskAnswer): string | undefined => {
+  if (ask.kind === "approve") return "decision" in answer ? undefined : "an approve ask takes --decision approve|deny";
+  if (ask.kind === "text") return "text" in answer && answer.text.trim() ? undefined : "a text ask takes --text";
+  if (ask.kind === "choice") {
+    if (!("choice" in answer) || answer.other) return "a choice ask takes one --choice";
+    return ask.options.includes(answer.choice) ? undefined : `--choice must be one of the ask's options`;
+  }
+  if (!("choices" in answer) || !answer.choices.length) return "a multi ask takes one or more --choice";
+  if (new Set(answer.choices).size !== answer.choices.length) return "--choice values must differ";
+  return answer.choices.every((c) => ask.options.includes(c))
+    ? undefined
+    : "every --choice must be one of the ask's options";
+};
+
+/**
+ * Settles an open, posted ask with an answer given on another surface (`via`, e.g. a kiosk), never as a Slack user:
+ * the outcome records the surface, and `dori inbound slack` relays it like a click. Throws AskAnswerError when the ask is
+ * unknown, not posted yet, already settled, or the answer does not fit it.
+ */
+export const answerElsewhere = (
+  store: AskStore,
+  id: string,
+  answer: AskAnswer,
+  via: string,
+  clock: Clock,
+): AskOutcome => {
+  if (!VIA.test(via)) throw new AskAnswerError("--via must be 1-32 lowercase letters, digits or -");
+  if (!isAskId(id)) throw new AskAnswerError(`not an ask id: ${id}`);
+  const ask = store.read(id);
+  if (!ask) throw new AskAnswerError(`no stored question ${id}`);
+  if (!ask.posted) throw new AskAnswerError(`ask ${id} is still being posted`);
+  if (store.outcome(id)) throw new AskAnswerError(`${id} is already settled`);
+  const problem = answerProblem(ask, answer);
+  if (problem) throw new AskAnswerError(problem);
+  const ordered = "choices" in answer ? { choices: ask.options.filter((o) => answer.choices.includes(o)) } : answer;
+  const outcome: AskOutcome = { answer: ordered, user: via, via, at: iso(clock) };
+  // Marked first: a crash after the settle still leaves it for the relay; a click that settles first is skipped there.
+  store.markVia(id, via);
+  if (!store.settle(id, outcome)) throw new AskAnswerError(`${id} is already settled`);
+  return outcome;
+};
+
+/**
+ * Relays answers settled by `answerElsewhere`: the INBOUND_ANSWER line a click prints, its JSON carrying `via`, then the
+ * message shown answered. The relayed marker is taken before the line, so two inbounds or a restart never relay one
+ * answer twice; a failed chat.update leaves the answer relayed and is noted, as with a click. An ask marked but settled
+ * by a click first is closed silently, and one marked but not settled yet waits for the next tick.
+ */
+export const relayAnswersElsewhere = (deps: Omit<AskDeps, "ownerId">) => async (): Promise<void> => {
+  for (const id of deps.store.unrelayed()) {
+    const ask = deps.store.read(id);
+    const outcome = deps.store.outcome(id);
+    if (!ask?.posted || !outcome) continue;
+    if (!deps.store.markRelayed(id, iso(deps.clock))) continue;
+    if (!("answer" in outcome) || outcome.via === undefined) continue;
+    deps.print(askAnswerLine(ask, ask.posted, { ...outcome.answer, via: outcome.via }));
+    await deps.slack
+      .call("chat.update", { ...ask.posted, ...settledMessage(ask, outcome) })
+      .catch((e: unknown) =>
+        deps.note(`dori ask: ${id} relayed, but chat.update failed: ${e instanceof Error ? e.message : String(e)}`),
+      );
+  }
+};

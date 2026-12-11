@@ -4,7 +4,7 @@
  * an answer settles it exactly once, across processes too. `--wait` and the inbound watch meet at that file. The
  * question file is reserved the same way before the message is posted, so two asks never share an id.
  */
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Clock, iso } from "../run.ts";
@@ -88,6 +88,32 @@ export class AskStore {
   outcome(id: string): AskOutcome | undefined {
     return readJson<AskOutcome>(this.file(id, ".outcome.json"));
   }
+
+  /** True for the one caller that first marks an answer given outside Slack as relayed, across processes too. */
+  markRelayed(id: string, at: string): boolean {
+    return createOnce(this.file(id, ".relayed"), { at });
+  }
+
+  /** Taken before an answer from another surface settles, so the relay lists only these and never a click's outcome. */
+  markVia(id: string, via: string): void {
+    createOnce(this.file(id, ".via"), { via });
+  }
+
+  /** Asks marked as answered outside Slack that no inbound has relayed yet; outcome files are not read here. */
+  unrelayed(): string[] {
+    let files: string[];
+    try {
+      files = readdirSync(this.dir);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
+    }
+    const relayed = new Set(files.filter((f) => f.endsWith(".relayed")).map((f) => f.slice(0, -".relayed".length)));
+    return files
+      .filter((f) => f.endsWith(".via"))
+      .map((f) => f.slice(0, -".via".length))
+      .filter((id) => isAskId(id) && !relayed.has(id));
+  }
 }
 
 type StateValue = {
@@ -143,7 +169,7 @@ const answerOf = (
   return picked.length ? { choices: picked.map((i) => ask.options[i] as string) } : "empty";
 };
 
-export const askAnswerLine = (ask: AskRecord, at: AskPlace, answer: AskAnswer): string =>
+export const askAnswerLine = (ask: AskRecord, at: AskPlace, answer: AskAnswer & { readonly via?: string }): string =>
   `INBOUND_ANSWER ${ask.id} ${ask.kind} ${JSON.stringify(answer)} ${at.channel} ${at.ts}`;
 
 export type AskDeps = {

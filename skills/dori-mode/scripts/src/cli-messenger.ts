@@ -5,6 +5,7 @@ import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
 import { AskStore, answerSlackAsk } from "./messenger/slack-ask.ts";
+import { relayAnswersElsewhere } from "./messenger/slack-ask-elsewhere.ts";
 import { type SlackIdentity, slackIdentity } from "./messenger/slack-identity.ts";
 import { announceSlackInbound, type Inbound, pollSlackInbound } from "./messenger/slack-inbound.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
@@ -208,20 +209,25 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
       "DORI_SLACK_OWNER_ID is this token's own user, skipped as the Dori's own: no line, no eyes; use another account",
     );
   const announce = announceSlackInbound(slack, ownerId, (line) => console.log(line), warn);
-  const interact = answerSlackAsk({
+  const askDeps = {
     slack,
     store: new AskStore(config.stateDir),
-    ownerId,
     clock: realClock,
-    print: (line) => console.log(line),
-    note: (message) => console.error(message),
-  });
+    print: (line: string) => console.log(line),
+    note: (message: string) => console.error(message),
+  };
+  const interact = answerSlackAsk({ ...askDeps, ownerId });
   const socket = values["socket"] ? slackSocket(ledger, self, announce, interact, warn) : undefined;
   console.log("INBOUND_READY slack");
   // Reactions are not awaited, so none delays the next poll; the process still lives until they land.
   const poll = every(minutes, async () => void announce(await pollSlackInbound(slack, ledger, { ...self, warn })));
-  await Promise.all([poll, socket]);
+  // A one-shot run (no loop, no socket) relays once and exits like the poll; a staying inbound keeps relaying.
+  const relay = every(minutes > 0 || socket ? RELAY_EVERY_MIN : 0, relayAnswersElsewhere(askDeps));
+  await Promise.all([poll, socket, relay]);
 };
+
+/** An answer given outside Slack reaches the lead within seconds, as a click over Socket Mode does. */
+const RELAY_EVERY_MIN = 3 / 60;
 
 export const messengerCommands: Readonly<Record<string, Command>> = {
   send,
