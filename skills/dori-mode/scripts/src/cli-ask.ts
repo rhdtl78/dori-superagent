@@ -14,6 +14,7 @@ import {
   settledMessage,
 } from "./messenger/slack-ask-blocks.ts";
 import { AskStore, waitForOutcome } from "./messenger/slack-ask.ts";
+import { AskAnswerError, answerElsewhere } from "./messenger/slack-ask-elsewhere.ts";
 import { ThreadLedger } from "./messenger/thread-ledger.ts";
 import { iso, realClock } from "./run.ts";
 
@@ -34,6 +35,31 @@ const cancel: Command = async ({ positionals, config }) => {
   console.log(`CANCELLED ${id}`);
 };
 
+/** Answers an open ask from another surface; `dori inbound slack` then relays it like a click. */
+const answer: Command = async ({ positionals, strings, need, config }) => {
+  const id = positionals[1] ?? die("ask answer needs the ask id");
+  const store = new AskStore(config.stateDir);
+  const kind = store.read(id)?.kind;
+  const choices = strings("choice");
+  const given =
+    kind === "approve"
+      ? { decision: need("decision") as "approve" | "deny", reason: (strings("reason")[0] ?? "").trim() }
+      : kind === "text"
+        ? { text: need("text") }
+        : kind === "choice"
+          ? { choice: choices.length === 1 ? (choices[0] as string) : die("a choice ask takes exactly one --choice") }
+          : { choices };
+  if ("decision" in given && given.decision !== "approve" && given.decision !== "deny")
+    die("--decision must be approve or deny");
+  try {
+    answerElsewhere(store, id, given, need("via"), realClock);
+  } catch (e) {
+    if (e instanceof AskAnswerError) die(e.message);
+    throw e;
+  }
+  console.log(`ANSWERED ${id}`);
+};
+
 /** `--option-note N=TEXT`: a one-line note shown with option N (1-based); the option's label stays what is answered. */
 const optionNotes = (entries: readonly string[], count: number): string[] | undefined => {
   const notes = Array.from({ length: count }, () => "");
@@ -52,7 +78,8 @@ const optionNotes = (entries: readonly string[], count: number): string[] | unde
 const ask: Command = async (cli) => {
   const { key, need, opt, strings, values, config } = cli;
   if (key === "cancel") return await cancel(cli);
-  if (key !== "slack") die("ask needs slack or cancel");
+  if (key === "answer") return await answer(cli);
+  if (key !== "slack") die("ask needs slack, answer or cancel");
   const kind = need("kind");
   if (!isKind(kind)) die(`--kind must be one of ${ASK_KINDS.join(", ")}`);
   const options = strings("option").map((o) => o.trim());

@@ -182,3 +182,48 @@ test("a cancel whose chat.update failed is finished by running it again; a bad i
   expect(await bad.exited).toBe(1);
   expect(await new Response(bad.stderr).text()).toBe("not an ask id: ../d1\n");
 });
+
+test("ask answer settles a waiting ask from another surface; inbound relays it once and a later click is ignored (#17)", async () => {
+  const ask = dori([...ASK, "--wait", "--timeout", "30"]);
+  const answer = collect(ask.stdout);
+  await answer.until(/^ASKED d1 500\.1$/);
+  const wrong = dori(["ask", "answer", "d1", "--via", "toss-front", "--choice", "main"]);
+  expect(await wrong.exited).toBe(1);
+  expect(await new Response(wrong.stderr).text()).toContain("--decision is required");
+  const device = dori([
+    "ask",
+    "answer",
+    "d1",
+    "--via",
+    "toss-front",
+    "--decision",
+    "deny",
+    "--reason",
+    "not on Friday",
+  ]);
+  expect(await new Response(device.stdout).text()).toBe("ANSWERED d1\n");
+  expect(await device.exited).toBe(0);
+  expect(await ask.exited).toBe(0);
+  expect(await answer.all()).toBe('ASKED d1 500.1\n{"decision":"deny","reason":"not on Friday"}\n');
+  const again = dori(["ask", "answer", "d1", "--via", "toss-front", "--decision", "approve"]);
+  expect(await again.exited).toBe(1);
+  expect(await new Response(again.stderr).text()).toContain("d1 is already settled");
+  const inbound = dori(["inbound", "slack", "--socket"], {
+    DORI_TEST_SOCKET_CLICKS: JSON.stringify([click("approve", "U_OWNER")]),
+  });
+  const stdout = collect(inbound.stdout);
+  await collect(inbound.stderr).until(/already settled/);
+  await stdout.until(/^INBOUND_ANSWER d1/);
+  inbound.kill();
+  const out = await stdout.all();
+  expect(out.split("\n").filter((l) => l.startsWith("INBOUND_ANSWER"))).toEqual([
+    'INBOUND_ANSWER d1 approve {"decision":"deny","reason":"not on Friday"} D1 500.1',
+  ]);
+  const answered = calls("chat.update").filter((u) => String(u["text"]).includes("(answered:"));
+  expect(answered).toHaveLength(1);
+  expect(JSON.stringify(answered[0]?.["blocks"])).toContain("toss-front에서 응답");
+  expect(JSON.parse(readFileSync(join(state.dir, "asks/d1.outcome.json"), "utf8"))).toMatchObject({
+    via: "toss-front",
+    user: "toss-front",
+  });
+});

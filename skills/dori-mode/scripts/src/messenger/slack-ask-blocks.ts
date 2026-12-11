@@ -32,8 +32,9 @@ export type AskAnswer =
   | { readonly choices: readonly string[] }
   | { readonly text: string }
   | { readonly decision: "approve" | "deny"; readonly reason: string };
+/** `via` names the surface that answered outside Slack (`dori ask answer --via`); a Slack click leaves it out. */
 export type AskOutcome =
-  | { readonly answer: AskAnswer; readonly user: string; readonly at: string }
+  | { readonly answer: AskAnswer; readonly user: string; readonly at: string; readonly via?: string }
   | { readonly cancelled: true; readonly at: string };
 
 const PREFIX = "dori_ask";
@@ -174,7 +175,9 @@ export const settledMessage = (
     "answer" in outcome
       ? `*Answered:* ${literal(answerSummary(outcome.answer)).slice(0, MAX_SHOWN)}`
       : "*Cancelled*: no answer is needed any more.";
-  const by = "answer" in outcome ? `<@${outcome.user}> · ${when(outcome.at)}` : when(outcome.at);
+  const who =
+    "answer" in outcome ? (outcome.via ? `${literal(outcome.via)}에서 응답` : `<@${outcome.user}>`) : undefined;
+  const by = who ? `${who} · ${when(outcome.at)}` : when(outcome.at);
   return {
     text:
       "answer" in outcome
