@@ -58,9 +58,10 @@ const USAGE = `dori <command> [options]
             [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]
                                        --body: context under the question; --option-note: one line shown with option N; --recommend: option number
                                        post a question with Slack controls, print ASKED <id> <ts> (--wait: then the answer JSON)
-  ask answer <id> --via NAME (--decision approve|deny [--reason TEXT] | --choice LABEL ... | --text TEXT)
-                                       answer an open question from another surface (e.g. a kiosk); inbound slack relays it like a click
-  ask cancel <id>                      cancel an open question and show it cancelled in Slack
+  ask answer <id> --via NAME (--decision approve|deny [--reason TEXT] | --choice LABEL ... | --text TEXT | --cancel)
+                                       answer an open question from another surface (e.g. a kiosk), or --cancel: the owner
+                                       will not answer; inbound slack relays it like a click
+  ask cancel <id>                      (the lead) cancel an open question and show it cancelled in Slack
   presence <slack|discord>             keep the account shown as online until stopped
   transcribe <audio-file>              run hooks.transcribe and print the text
   inbound slack|telegram [--loop MIN] [--socket]
@@ -123,6 +124,7 @@ const flags = parseArgs({
     choice: { type: "string", multiple: true },
     id: { type: "string" },
     wait: { type: "boolean" },
+    cancel: { type: "boolean" },
     timeout: { type: "string" },
   },
 });

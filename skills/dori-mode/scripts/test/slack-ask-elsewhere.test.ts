@@ -117,3 +117,17 @@ test("a Slack click's outcome is never read by the relay, and a click that wins 
   expect(lines).toEqual([]);
   expect(calls).toEqual([]);
 });
+
+// #19: the lead's cancel winning against the owner's cancel from a surface leaves the lead nothing to hear.
+test("a lead cancel that settles between a surface's mark and its cancel is closed silently, and the surface refused", async () => {
+  const store = new AskStore(state.dir);
+  store.reserve(ask());
+  store.markVia("m1", "toss-front");
+  store.settle("m1", { cancelled: true, by: "lead", at: "2026-12-11T12:31:00.000Z" });
+  expect(() => answerElsewhere(store, "m1", "cancel", "toss-front", fakeClock(AT))).toThrow("m1 is already settled");
+  const { lines, calls, relay } = relayer(store);
+  await relay();
+  expect(lines).toEqual([]);
+  expect(calls).toEqual([]);
+  expect(store.outcome("m1")).toMatchObject({ by: "lead" });
+});
