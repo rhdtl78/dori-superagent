@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 // Preloaded into a CLI process by inbound-eyes-cli.test.ts: a bot token's Slack. Every Web API call is appended to
 // $DORI_TEST_FETCH_LOG; a watched thread holds the owner, a guest and an app posting under the owner's ID; Socket Mode
@@ -8,6 +8,8 @@ import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 // payloads, is pushed as interactive envelopes after the DM; chat.postMessage answers ts 500.1 in the asked channel.
 // $DORI_TEST_UPDATE_ERROR makes chat.update answer that error. $DORI_TEST_CANCEL_DURING_UPDATE names an outcome file the
 // first chat.update writes as cancelled before it answers: a cancel that lands while the controls are on their way.
+// $DORI_TEST_HANG names Web API methods (comma-separated) that take the call but never answer until it is aborted.
+// conversations.history lists the chat.postMessage calls already logged for that channel, as message 500.1.
 const log = process.env["DORI_TEST_FETCH_LOG"] ?? "";
 const refusal = process.env["DORI_TEST_REACTIONS_ERROR"];
 let limited = process.env["DORI_TEST_REACTIONS_429"] !== undefined;
@@ -46,6 +48,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const raw = typeof init?.body === "string" ? init.body : "";
   const body = raw.startsWith("{") ? JSON.parse(raw) : Object.fromEntries(new URLSearchParams(raw));
   appendFileSync(log, `${JSON.stringify({ method, body })}\n`);
+  if ((process.env["DORI_TEST_HANG"] ?? "").split(",").includes(method))
+    return await new Promise<Response>((_, reject) =>
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+    );
   const answer = (value: object) => new Response(JSON.stringify(value), { status: 200 });
   if (method === "auth.test") return answer({ ok: true, user_id: "U_DORI", bot_id: "B_DORI" });
   if (method === "bots.info") return answer({ ok: true, bot: { app_id: "A_DORI" } });
@@ -67,6 +73,17 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
         { ts: "103.1", user: "U_OWNER", bot_id: "B_OTHER", text: "an app as the owner" },
         { ts: "104.1", user: "U_OWNER", text: "second" },
       ],
+    });
+  }
+  if (method === "conversations.history") {
+    const posts = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { method: string; body: Record<string, unknown> });
+    const mine = posts.filter((p) => p.method === "chat.postMessage" && p.body["channel"] === body.channel);
+    return answer({
+      ok: true,
+      messages: mine.map((p) => ({ ts: "500.1", user: "U_DORI", metadata: p.body["metadata"] })),
     });
   }
   if (method === "chat.postMessage") return answer({ ok: true, channel: body.channel, ts: "500.1" });
