@@ -50,6 +50,7 @@ The CLI is a thin layer over typed modules you can import in your own scripts:
 
 | Module | What it gives you |
 |---|---|
+| `src/messenger/app-hub.ts` | `AppHub` and `appInboundLoop`: post to the local dori-app hub, read owner messages and acknowledge them after printing |
 | `src/messenger/slack.ts` | `Slack`: post, edit, thread replies, file upload (upload URL + complete), presence; 429 backoff |
 | `src/messenger/telegram.ts` | `Telegram`: send, edit, typing, `sendMessageDraft` streaming with a `Thinking…` start, forum topics (create, rename, close, reopen), HTML tables |
 | `src/messenger/discord.ts` | `Discord`: send without pings, edit, typing, threads (start, rename, archive); gateway presence |
@@ -166,6 +167,21 @@ Prints `CAN_LAUNCH` and exits 0 when the host has room for another lane. Otherwi
 
 ### `dori send <slack|telegram|discord> --to TARGET (--text TEXT | --body-file FILE|-) [--thread ID] [--edit ID]`
 Posts a message, or edits one with `--edit`. `--body-file` takes multi-line text from a file, or from stdin with `-`, so it never passes through a shell string. On Slack each paragraph (blank-line separated) becomes its own section block, lists stay lists and `--text`, when given, is the plain-text fallback (else the converted body, cut at 3000 characters); at most 40 paragraphs. Telegram and Discord post the body as it is as the text, and refuse `--text` beside it. Text containing `$(` is refused as for `--text`; `--body` belongs to `ask` only. How to write such a message: `writing.md`. Tokens come from `DORI_SLACK_TOKEN`, or when that is unset or empty from the file `DORI_SLACK_TOKEN_FILE` names (plus `DORI_SLACK_COOKIE` for a user token). The file must be a regular file you own and owner-only (`chmod 600`), checked and read through one open descriptor; a file open to group or others, owned by someone else, not a regular file (a FIFO never blocks the read), missing or empty is refused. Windows has no mode bits or uid to check, so there the file's ACL is the owner's to set, and `dori boot` prints `SLACK token-file: the token file's NTFS ACL is not checked on Windows; ...` as a reminder. Other tokens come from `DORI_TELEGRAM_TOKEN` or `DORI_DISCORD_TOKEN`. Text containing `$(` is refused, since it can only come from a shell string. Rate limits are retried with the server's wait time; other errors fail at once.
+
+### `dori send app --to PROJECT [--thread ID] (--text TEXT | --body-file FILE|-)`
+Starts a thread in the project or replies to the given thread. Use the project and thread ids from `INBOUND app`, not a Slack channel and timestamp. A thread id must be a positive decimal integer; an empty `--thread` and any `--edit` are refused. Use either `--text` or a multi-line body from a file (`-` for stdin), not both.
+
+Both app commands use the hub's local Unix socket (`DORI_APP_HUB_SOCKET`, default `~/.dori/app/lead.sock`). A send prints `SENT <messageId> thread=<threadId>`. It retries a transport failure once with the same client id, so a lost response does not post twice. Running the command again makes a **new** client id. A hub refusal prints its HTTP status and error and exits non-zero.
+
+### `dori inbound app [--loop MIN]`
+Prints `INBOUND_READY app`, then one line per unacknowledged owner message written in the app, oldest first. The hub excludes Slack imports and mirrors. The last field is the full text as a JSON string, including escaped newlines:
+
+```
+INBOUND app <projectId> <threadId> <id> owner <json text>
+INBOUND app notes 42 73 owner "First line\nSecond line"
+```
+
+Only after printing the batch does the CLI acknowledge its message ids, which marks them read in the app. A crash before acknowledgment can replay the same ids. Without `--loop` (or with `--loop 0`) it polls once, up to 100 messages, and exits. A positive interval polls every `MIN` minutes, capped at three seconds (`--loop 0.05` for three seconds). If the hub is down, it prints `WARN` once per distinct error and keeps polling in loop mode.
 
 ### `dori presence <slack|discord>`
 Keeps the account shown as online until stopped.
