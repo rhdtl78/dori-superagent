@@ -136,7 +136,11 @@ test("an event Slack redelivers under a new envelope is acked again but printed 
   const slack = new Slack(async () => Promise.reject(new Error("no reactions without an owner")), fakeClock(0), {
     token: "xoxb-t",
   });
-  const announce = announceSlackInbound(slack, undefined, (line) => w.log.push(line), w.deps.warn);
+  const announce = announceSlackInbound(slack, SELF, {
+    ownerId: undefined,
+    print: (line) => w.log.push(line),
+    warn: w.deps.warn,
+  });
   await runSlackSocket(SELF, { ...w.deps, emit: (i) => void announce([i]) }, w.abort.signal);
   expect(w.log.filter((e) => e.startsWith("ack:"))).toEqual(["ack:e1", "ack:e9"]);
   expect(w.log.filter((e) => e.startsWith("INBOUND"))).toEqual(['INBOUND dm D1 - 100.1 U_OWNER "hi"']);

@@ -6,6 +6,7 @@ import { announceSlackInbound, type Inbound } from "../src/messenger/slack-inbou
 
 // #6: inbound starts the "eyes" read receipt on each of the owner's own messages right after printing its line.
 const OWNER = "U_OWNER";
+const SELF = { selfUserId: "U_DORI" };
 const owner = (ts: string): Inbound => ({ source: "dm", channel: "D1", ts, user: OWNER, text: "please look" });
 const WARNING = "slack reactions.add: ";
 
@@ -15,6 +16,8 @@ type Reply = { status: number; error?: string } | Error;
 const world = (replies: Reply[] = []) => {
   const log: string[] = [];
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
+    if (req.url.endsWith("/conversations.replies"))
+      return { status: 200, headers: {}, body: JSON.stringify({ ok: true, messages: [{ ts: "0.1" }] }) };
     const p = JSON.parse(String(req.body)) as Record<string, string>;
     log.push(`react:${p["channel"]}:${p["timestamp"]}:${p["name"]}`);
     const r = replies.shift() ?? { status: 200 };
@@ -42,18 +45,17 @@ const world = (replies: Reply[] = []) => {
   const slack = new Slack(http, clock, { token: "xoxb-t" }, "https://slack.test/api");
   const warned: string[] = [];
   const announce = (ownerId: string | undefined) =>
-    announceSlackInbound(
-      slack,
+    announceSlackInbound(slack, SELF, {
       ownerId,
-      (line) => log.push(line.split(" ").slice(0, 5).join(" ")),
-      (m) => warned.push(m),
-    );
+      print: (line) => log.push(line.split(" ").slice(0, 5).join(" ")),
+      warn: (m) => warned.push(m),
+    });
   return { log, warned, sleeps, backingOff, release, announce };
 };
 
 test("each owner message is reacted right after its own line; guests, bots, counts and no owner are not", async () => {
   const w = world();
-  const done = w.announce(OWNER)([
+  await w.announce(OWNER)([
     owner("1.1"),
     { source: "own-thread", channel: "C1", ts: "2.1", threadTs: "0.1", user: "U_GUEST", text: "me too" },
     { source: "own-thread", channel: "C1", ts: "3.1", threadTs: "0.1", user: OWNER, botId: "B_OTHER", text: "bot" },
@@ -61,7 +63,6 @@ test("each owner message is reacted right after its own line; guests, bots, coun
     { source: "mention", channel: "C2", ts: "4.1", user: OWNER, text: "look" },
   ]);
   await w.announce(undefined)([owner("5.1")]);
-  await done;
   expect(w.log).toEqual([
     "INBOUND dm D1 - 1.1",
     "react:D1:1.1:eyes",

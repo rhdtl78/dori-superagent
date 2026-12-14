@@ -1,5 +1,6 @@
 import { MessengerError } from "./http.ts";
 import type { Slack } from "./slack.ts";
+import { hubThreadFilter } from "./slack-hub-thread.ts";
 import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts";
 import { type LedgerThread, type ThreadLedger, tsAfter } from "./thread-ledger.ts";
 
@@ -27,25 +28,19 @@ export const slackInboundLine = (i: Inbound): string =>
  * Socket Mode and the poll share one announcer, so a message either one already printed (its last 500, by channel and
  * ts) is skipped: a redelivered event, an `app_mention` beside its `message`, a reply the poll walked meanwhile.
  */
-export const announceSlackInbound = (
-  slack: Slack,
-  ownerId: string | undefined,
-  print: (line: string) => void,
-  warn: (message: string) => void,
-) => {
+export const announceSlackInbound = (slack: Slack, self: SlackIdentity, output: SlackInbox) => {
+  const { ownerId, print, warn } = output;
+  const isHubThread = hubThreadFilter(slack, self, warn);
   const printed = new Set<string>();
-  const firstPrint = (i: Inbound): boolean => {
-    if (!i.ts) return true;
-    const key = `${i.channel}:${i.ts}`;
-    if (printed.has(key)) return false;
-    printed.add(key);
-    if (printed.size > 500) printed.delete(printed.values().next().value as string);
-    return true;
-  };
-  return (batch: readonly Inbound[]): Promise<void> => {
-    const reactions: Promise<void>[] = [];
+  const deliver = async (batch: readonly Inbound[], reactions: Promise<void>[]) => {
     for (const i of batch) {
-      if (!firstPrint(i)) continue;
+      const key = `${i.channel}:${i.ts}`;
+      if (printed.has(key) || (await isHubThread(i))) continue;
+      if (i.ts) {
+        printed.add(key);
+        const oldest = printed.values().next();
+        if (printed.size > 500 && !oldest.done) printed.delete(oldest.value);
+      }
       print(slackInboundLine(i));
       if (!ownerId || i.user !== ownerId || i.botId || !i.ts) continue;
       reactions.push(
@@ -56,8 +51,21 @@ export const announceSlackInbound = (
         }),
       );
     }
-    return Promise.all(reactions).then(() => {});
   };
+  // Poll and socket batches can overlap. Queue lookups and prints, but never queue behind a reaction.
+  let queue = Promise.resolve();
+  return async (batch: readonly Inbound[]): Promise<void> => {
+    const reactions: Promise<void>[] = [];
+    queue = queue.then(() => deliver(batch, reactions));
+    await queue;
+    await Promise.all(reactions);
+  };
+};
+
+type SlackInbox = {
+  readonly ownerId: string | undefined;
+  readonly print: (line: string) => void;
+  readonly warn: (message: string) => void;
 };
 
 type Msg = {

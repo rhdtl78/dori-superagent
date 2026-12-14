@@ -45,6 +45,7 @@ const mention = (ts: string, fields: object = {}) => ({
 const inbound = (replies: readonly object[] = [], slackAnswers: Promise<void> = Promise.resolve(), refused = "") => {
   const lines: string[] = [];
   const reacted: string[] = [];
+  const roots = new Map<string, object>();
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
     const method = req.url.split("/").pop() ?? "";
     const answer = (value: object) => ({ status: 200, headers: {}, body: JSON.stringify(value) });
@@ -54,20 +55,23 @@ const inbound = (replies: readonly object[] = [], slackAnswers: Promise<void> = 
       return answer({ ok: true });
     }
     if (method !== "conversations.replies") return answer({ ok: false, error: "not_allowed_token_type" });
-    await slackAnswers;
     const p = Object.fromEntries(new URLSearchParams(String(req.body ?? "")));
+    if (p["include_all_metadata"] === "true" && p["limit"] === "1") {
+      const root = roots.get(`${p["channel"]}:${p["ts"]}`) ?? { user: SELF.selfUserId };
+      return answer({ ok: true, messages: [{ ts: p["ts"], ...root }] });
+    }
+    await slackAnswers;
     if (p["channel"] === refused) return answer({ ok: false, error: "invalid_auth" });
     const all = p["channel"] === "C1" && p["ts"] === ROOT ? replies : [];
     return answer({ ok: true, messages: all.filter((m) => Number((m as { ts: string }).ts) > Number(p["oldest"])) });
   };
   const ledger = new ThreadLedger(join(state.dir, "slack-threads.json"));
   const slack = new Slack(http, fakeClock(0), { token: "xoxb-t" }, "https://slack.test/api", ledger);
-  const announce = announceSlackInbound(
-    slack,
-    OWNER,
-    (line) => lines.push(line),
-    () => {},
-  );
+  const announce = announceSlackInbound(slack, SELF, {
+    ownerId: OWNER,
+    print: (line) => lines.push(line),
+    warn: (m) => lines.push(`WARN ${m}`),
+  });
   const settled: Promise<void>[] = [];
   const socket = async (frames: readonly string[]) => {
     const abort = new AbortController();
@@ -102,8 +106,24 @@ const inbound = (replies: readonly object[] = [], slackAnswers: Promise<void> = 
   const poll = async () => {
     await announce(await pollSlackInbound(slack, ledger, SELF));
   };
-  return { lines, reacted, ledger, socket, poll, polled: () => pollSlackInbound(slack, ledger, SELF) };
+  return { lines, reacted, roots, ledger, socket, poll, polled: () => pollSlackInbound(slack, ledger, SELF) };
 };
+
+test("Socket Mode leaves hub replies to the app, even untracked mentions and DMs (#23)", async () => {
+  const w = inbound();
+  const metadata = { event_type: "dori_app_message" };
+  w.roots.set(`C1:${ROOT}`, { metadata, bot_id: SELF.selfBotId });
+  w.roots.set(`C2:${ROOT}`, { metadata, user: SELF.selfUserId });
+  w.roots.set(`D1:${ROOT}`, { metadata, bot_id: SELF.selfBotId });
+  await w.ledger.record("C1", ROOT, ROOT);
+  await w.socket([
+    envelope("e1", reply("300.2")),
+    envelope("e2", mention("300.3", { channel: "C2" })),
+    envelope("e3", reply("300.4", { channel: "D1", channel_type: "im" })),
+  ]);
+  expect(w.lines).toEqual([]);
+  expect(w.reacted).toEqual([]);
+});
 
 test("an owner reply in an own channel thread prints once over the socket, with eyes, and the poll stays quiet", async () => {
   const first = inbound([reply("300.5")]);

@@ -87,6 +87,14 @@ test("a one-shot poll prints every reply and reacts only to the owner's own mess
   expect(out).not.toContain("reactions.add");
 });
 
+test("a ledger poll neither prints nor reacts to replies under Dori's hub copy (#23)", async () => {
+  const proc = inbound([], { DORI_TEST_HUB_ROOT: "1" });
+  const out = await new Response(proc.stdout).text();
+  expect(await proc.exited).toBe(0);
+  expect(out).not.toContain("INBOUND own-thread");
+  expect(reactions()).toEqual([]);
+});
+
 test("refused reactions keep every line and print one WARN for the repeated error", async () => {
   const proc = inbound([], { DORI_TEST_REACTIONS_ERROR: "missing_scope" });
   const out = await new Response(proc.stdout).text();

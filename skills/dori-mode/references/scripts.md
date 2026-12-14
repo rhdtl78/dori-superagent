@@ -174,7 +174,7 @@ Starts a thread in the project or replies to the given thread. Use the project a
 Both app commands use the hub's local Unix socket (`DORI_APP_HUB_SOCKET`, default `~/.dori/app/lead.sock`). A send prints `SENT <messageId> thread=<threadId>` only if the receipt matches the project and any requested thread. It retries once with the same client id if no HTTP response arrives. Once the hub returns a status, even an unreadable body does not trigger a retry. Running the command again makes a **new** client id. A hub refusal prints its HTTP status and error and exits non-zero.
 
 ### `dori inbound app [--loop MIN]`
-Prints `INBOUND_READY app`, then one line per unacknowledged owner message written in the app, oldest first. The hub excludes Slack imports and mirrors. The last field is the full text as a JSON string, including escaped newlines:
+Prints `INBOUND_READY app`, then one line per unacknowledged owner message, oldest first. The hub also delivers owner replies typed in Slack under a copy of an app message. When the thread root carries `dori_app_message` metadata and was posted by this Dori, `dori inbound slack` skips those replies without adding eyes. If it cannot check the root, it warns and prints the reply rather than risk losing it. The last field is the full text as a JSON string, including escaped newlines:
 
 ```
 INBOUND app <projectId> <threadId> <id> owner <json text>

@@ -215,7 +215,7 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
     warn(
       "DORI_SLACK_OWNER_ID is this token's own user, skipped as the Dori's own: no line, no eyes; use another account",
     );
-  const announce = announceSlackInbound(slack, ownerId, (line) => console.log(line), warn);
+  const announce = announceSlackInbound(slack, self, { ownerId, print: (line) => console.log(line), warn });
   const askDeps = {
     slack,
     store: new AskStore(config.stateDir),
