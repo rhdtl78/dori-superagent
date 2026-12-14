@@ -1,4 +1,5 @@
 /** dori send app and dori app project: the lead's side of the dori-app hub (rhdtl78/dori-app DESIGN.md 5.4.1). */
+import { createHash } from "node:crypto";
 import { type Cli, type Command, die } from "./cli-context.ts";
 import { AppHub, type Project, projectRef } from "./messenger/app-hub.ts";
 
@@ -42,6 +43,14 @@ const projectLine = (p: Project): string =>
     ...(p.archived ? ["archived"] : []),
   ].join(" ");
 
+// Without --client-id the key follows from the request, so rerunning the same command after a lost answer finishes or
+// returns the same project instead of meeting its own channel as name-taken.
+const createKey = (name: string, conversation: number | null, isPublic: boolean): string =>
+  `create-${createHash("sha256")
+    .update(`${name}\n${conversation ?? "-"}\n${isPublic}`)
+    .digest("hex")
+    .slice(0, 32)}`;
+
 type Verb = (cli: Cli, hub: AppHub) => Promise<void>;
 
 const verbs: Readonly<Record<string, Verb>> = {
@@ -66,7 +75,7 @@ const verbs: Readonly<Record<string, Verb>> = {
       name,
       values["public"] === true,
       conversation,
-      opt("client-id") || crypto.randomUUID(),
+      opt("client-id") || createKey(name, conversation, values["public"] === true),
     );
     console.log(`${made.created ? "CREATED" : "EXISTS"} ${made.project} ${made.name} ${made.channel}`);
   },
@@ -85,7 +94,10 @@ const verbs: Readonly<Record<string, Verb>> = {
 
 const app: Command = async (cli) => {
   if (cli.key !== "project") die("app supports: app project ls|attach|create|adopt|archive");
-  const verb = verbs[cli.positionals[1] ?? ""] ?? die("app project supports ls, attach, create, adopt and archive");
+  const name = cli.positionals[1] ?? "";
+  const verb =
+    (Object.hasOwn(verbs, name) ? verbs[name] : undefined) ??
+    die("app project supports ls, attach, create, adopt and archive");
   await verb(cli, new AppHub());
 };
 

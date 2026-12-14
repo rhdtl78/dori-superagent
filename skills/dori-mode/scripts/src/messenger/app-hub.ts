@@ -23,6 +23,7 @@ type HubReply = {
   acked?: number;
   projects?: Project[];
   error?: string;
+  archived?: boolean;
 } & Partial<Moved> &
   Partial<Made>;
 const ACK_LIMIT = 100;
@@ -136,7 +137,8 @@ export class AppHub {
 
   async archive(id: number): Promise<void> {
     const { reply, status } = await this.request(`projects/${id}/archive`, {});
-    if (reply?.project !== projectRef(id)) throw new MessengerError("app: invalid archive receipt", status);
+    if (reply?.project !== projectRef(id) || reply.archived !== true)
+      throw new MessengerError("app: invalid archive receipt", status);
   }
 
   /** Moves a conversation into a project, or out of every project with null. Only the lead decides this. */

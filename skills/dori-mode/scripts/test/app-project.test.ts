@@ -226,3 +226,22 @@ test("adopt and archive name their project; bad arguments post nothing", async (
   expect((await cli("app", "project", "create")).err).toBe("--name is required: the project's Slack channel name");
   expect(requests.map((r) => r.route)).toEqual(["POST /lead/projects/adopt", "POST /lead/projects/4/archive"]);
 });
+
+test("rerunning the same create without --client-id sends the same key, another request a different one", async () => {
+  serve((_, body) =>
+    Response.json({ project: "p9", name: body?.["name"], channel: "C9", created: true }, { status: 201 }),
+  );
+  await cli("app", "project", "create", "--name", "budget-app", "--conversation", "12");
+  await cli("app", "project", "create", "--name", "budget-app", "--conversation", "12");
+  await cli("app", "project", "create", "--name", "budget-app");
+  const keys = requests.map((r) => (r.body as Record<string, unknown> | undefined)?.["clientId"]);
+  expect(keys[0]).toMatch(/^create-[0-9a-f]{32}$/);
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
+test("an archive receipt that does not say archived, and an inherited verb name, print no success", async () => {
+  serve(() => Response.json({ project: "p4", name: "ai-nas" }));
+  expect((await cli("app", "project", "archive", "p4")).err).toBe("app: invalid archive receipt");
+  expect((await cli("app", "project", "constructor")).code).toBe(1);
+});
