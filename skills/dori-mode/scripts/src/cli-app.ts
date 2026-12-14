@@ -1,4 +1,5 @@
 /** dori send app and dori app project: the lead's side of the dori-app hub (rhdtl78/dori-app DESIGN.md 5.4.1). */
+import { createHash } from "node:crypto";
 import { type Cli, type Command, die } from "./cli-context.ts";
 import { AppHub, type Project, projectRef } from "./messenger/app-hub.ts";
 
@@ -43,7 +44,7 @@ const projectLine = (p: Project): string =>
   ].join(" ");
 
 const app: Command = async ({ key, positionals, values, opt }) => {
-  if (key !== "project") die("app supports: app project ls|attach");
+  if (key !== "project") die("app supports: app project ls|attach|create|archive");
   const hub = new AppHub();
   const verb = positionals[1];
   if (verb === "ls") {
@@ -56,7 +57,17 @@ const app: Command = async ({ key, positionals, values, opt }) => {
     if (none === (values["project"] !== undefined)) die("give exactly one of --project p<id>|NAME and --none");
     const moved = await hub.attach(conversation, none ? null : await resolveProject(hub, opt("project")));
     console.log(`ATTACHED ${moved.conversation} ${moved.project} ${moved.moved ? "moved" : "unchanged"}`);
-  } else die("app project supports ls and attach");
+  } else if (verb === "create") {
+    const name = opt("name") || die("--name is required: the project's name (lowercase, digits, - and _)");
+    // Without --client-id the key follows from the name, so rerunning the same command returns the same project.
+    const key = opt("client-id") || `create-${createHash("sha256").update(name).digest("hex").slice(0, 32)}`;
+    const made = await hub.create(name, key);
+    console.log(`${made.created ? "CREATED" : "EXISTS"} ${made.project} ${made.name}`);
+  } else if (verb === "archive") {
+    const id = /^p([1-9]\d*)$/.exec(positionals[2] ?? "")?.[1] ?? die("archive takes the project as p<id>");
+    await hub.archive(Number(id));
+    console.log(`ARCHIVED p${id}`);
+  } else die("app project supports ls, attach, create and archive");
 };
 
 export const appCommands: Readonly<Record<string, Command>> = { app };

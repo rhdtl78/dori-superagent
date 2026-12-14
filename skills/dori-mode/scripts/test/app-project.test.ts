@@ -169,3 +169,39 @@ test("a name shaped like p<id> picks the project of that name when no project ha
     "SENT 9 thread=30 project=p7",
   );
 });
+
+test("project create sends the name with a key derived from it, so a rerun sends the same key; EXISTS when the hub had it", async () => {
+  serve((_, body) =>
+    Response.json(
+      { project: "p9", name: body?.["name"], created: requests.length === 1 },
+      { status: requests.length === 1 ? 201 : 200 },
+    ),
+  );
+  expect((await cli("app", "project", "create", "--name", "budget-app")).out).toBe("CREATED p9 budget-app");
+  expect((await cli("app", "project", "create", "--name", "budget-app")).out).toBe("EXISTS p9 budget-app");
+  await cli("app", "project", "create", "--name", "other-app");
+  await cli("app", "project", "create", "--name", "budget-app", "--client-id", "lead-create-0001");
+  const keys = requests.map((r) => (r.body as Record<string, unknown> | undefined)?.["clientId"]);
+  expect(keys[0]).toMatch(/^create-[0-9a-f]{32}$/);
+  expect([keys[1], keys[2] === keys[0], keys[3]]).toEqual([keys[0], false, "lead-create-0001"]);
+  expect(requests.map((r) => r.route)).toEqual(Array(4).fill("POST /lead/projects"));
+});
+
+test("a refusal or a receipt for another name prints no CREATED line; archive needs the hub to say archived", async () => {
+  serve((route) =>
+    route.endsWith("/archive")
+      ? Response.json({ project: "p4", name: "ai-nas" })
+      : requests.length === 1
+        ? Response.json({ project: "p9", name: "other", created: true }, { status: 201 })
+        : Response.json({ error: "name-taken" }, { status: 409 }),
+  );
+  expect((await cli("app", "project", "create", "--name", "budget-app")).err).toBe("app: invalid project receipt");
+  expect(await cli("app", "project", "create", "--name", "budget-app")).toEqual({
+    code: 1,
+    out: "",
+    err: "app projects: HTTP 409 name-taken",
+  });
+  expect((await cli("app", "project", "archive", "p4")).err).toBe("app: invalid archive receipt");
+  expect((await cli("app", "project", "archive", "ai-nas")).err).toBe("archive takes the project as p<id>");
+  expect((await cli("app", "project", "create")).code).toBe(1);
+});

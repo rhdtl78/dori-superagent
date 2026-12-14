@@ -22,6 +22,9 @@ type HubReply = {
   acked?: number;
   projects?: Project[];
   error?: string;
+  name?: string;
+  created?: boolean;
+  archived?: boolean;
 } & Partial<Moved>;
 const ACK_LIMIT = 100;
 
@@ -103,6 +106,20 @@ export class AppHub {
     if (!Array.isArray(reply?.projects) || !reply.projects.every(isProject))
       throw new MessengerError("app: invalid project list", status);
     return reply.projects;
+  }
+
+  /** Makes a project that lives only in the hub; the same `clientId` again returns it. */
+  async create(name: string, clientId: string): Promise<{ project: ProjectRef; name: string; created: boolean }> {
+    const { reply, status } = await this.request("projects", { name, clientId }, true);
+    if (!isRef(reply?.project) || reply.project === "-" || reply.name !== name || typeof reply.created !== "boolean")
+      throw new MessengerError("app: invalid project receipt", status);
+    return { project: reply.project, name: reply.name, created: reply.created };
+  }
+
+  async archive(id: number): Promise<void> {
+    const { reply, status } = await this.request(`projects/${id}/archive`, {});
+    if (reply?.project !== projectRef(id) || reply.archived !== true)
+      throw new MessengerError("app: invalid archive receipt", status);
   }
 
   /** Moves a conversation into a project, or out of every project with null. Only the lead decides this. */

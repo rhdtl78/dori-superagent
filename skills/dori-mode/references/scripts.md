@@ -174,6 +174,9 @@ Posts a message, or edits one with `--edit`. `--body-file` takes multi-line text
 ### `dori app project ls [--json]` / `dori app project attach --conversation ID (--project p<id>|NAME | --none)`
 `ls` prints one line per project, archived ones included: `p<id> <name> <channel> <last activity|-> <conversations> [archived]`; `--json` prints the hub's list. `attach` moves a conversation into a project, or with `--none` out of every project, and prints `ATTACHED <conversation> <p<id>|-> moved|unchanged`. Moving is the lead's decision: the app has no such control, and the app shows the move as a notice row in the conversation.
 
+### `dori app project create --name SLUG [--client-id ID]` / `dori app project archive p<id>`
+`create` makes a project that lives only in the hub (the app is the source of truth; no Slack channel) and prints `CREATED p<id> <name>`, or `EXISTS ...` when the same key already made it. Without `--client-id` the key follows from the name, so rerunning the same command returns the same project. Names are lowercase letters, digits, `-` and `_` (at most 80) and may not look like `p<digits>`; a name another project has prints `HTTP 409 name-taken`. Attach the asking conversation with `app project attach`. `archive` takes the project off the app's list and makes it read-only (`ARCHIVED p<id>`).
+
 Both app commands use the hub's local Unix socket (`DORI_APP_HUB_SOCKET`, default `~/.dori/app/lead.sock`). A send prints `SENT <messageId> thread=<conversation> project=<p<id>|->` only if the receipt matches the requested conversation, or for `--new` the requested project. It retries once with the same client id if no HTTP response arrives. Once the hub returns a status, even an unreadable body does not trigger a retry. Running the command again makes a **new** client id. A hub refusal prints its HTTP status and error and exits non-zero.
 
 ### `dori inbound app [--loop MIN]`

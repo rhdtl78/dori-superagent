@@ -60,6 +60,9 @@ const USAGE = `dori <command> [options]
   app project ls [--json]              dori-app projects: p<id> name channel last-activity conversations [archived]
   app project attach --conversation ID (--project p<id>|NAME | --none)
                                        move a conversation into a project, or out of every project
+  app project create --name SLUG [--client-id ID]
+                                       a project that lives in the hub (no Slack channel)
+  app project archive p<id>            off the app's list and read-only
   ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other]
             [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]
                                        --body: context under the question; --option-note: one line shown with option N; --recommend: option number
@@ -138,6 +141,8 @@ const flags = parseArgs({
     conversation: { type: "string" },
     none: { type: "boolean" },
     json: { type: "boolean" },
+    name: { type: "string" },
+    "client-id": { type: "string" },
   },
 });
 
