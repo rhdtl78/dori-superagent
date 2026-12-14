@@ -159,3 +159,13 @@ test("a project named like another project's id is refused instead of picking on
   });
   expect(posted()).toEqual([]);
 });
+
+test("a name shaped like p<id> picks the project of that name when no project has that id", async () => {
+  serve((_, body) =>
+    Response.json({ message: { id: 9, threadId: 30, project: `p${body?.["project"]}` } }, { status: 201 }),
+  );
+  listed = [...projects, { id: 7, name: "p9", channel: "C7", archived: false, lastAt: null, conversationCount: 0 }];
+  expect((await cli("send", "app", "--new", "--project", "p9", "--text", "hi")).out).toBe(
+    "SENT 9 thread=30 project=p7",
+  );
+});

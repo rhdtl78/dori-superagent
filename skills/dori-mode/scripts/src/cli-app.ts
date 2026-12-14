@@ -11,13 +11,12 @@ const conversationId = (value: string | undefined, flag: string): number =>
 const resolveProject = async (hub: AppHub, ref: string | undefined): Promise<number> => {
   if (!ref) return die("--project is empty: give p<id> or a project name");
   const projects = await hub.projects();
-  const byId = /^p([1-9]\d*)$/.exec(ref);
+  const id = /^p([1-9]\d*)$/.test(ref) ? Number(ref.slice(1)) : undefined;
   const named = projects.find((p) => p.name === ref);
-  // A project named like another project's id (a project called p4 while p4 is another one) is ambiguous: refuse it.
-  if (byId && named && named.id !== Number(byId[1]))
+  // A name that is also another existing project's p<id> (a project called p4 while p4 is another one) is ambiguous.
+  if (named && id !== undefined && named.id !== id && projects.some((p) => p.id === id))
     return die(`${ref} names project p${named.id} and is also the id of another project`);
-  if (byId) return Number(byId[1]);
-  return named?.id ?? die(`no project named ${ref}; see dori app project ls`);
+  return named?.id ?? id ?? die(`no project named ${ref}; see dori app project ls`);
 };
 
 export const sendApp = async ({ values, opt }: Cli, text: string): Promise<void> => {

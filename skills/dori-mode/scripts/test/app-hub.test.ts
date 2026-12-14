@@ -225,7 +225,7 @@ test("malformed receipts never print SENT", async () => {
   expect(requests).toHaveLength(2);
 });
 
-test("a reply into a folded conversation and a retried start report where the message is now, once, without a resend", async () => {
+test("receipts naming a folded conversation or a moved project are reported as where the message is now, not refused", async () => {
   const now = [
     { ...receipt, project: "p9" },
     { ...receipt, threadId: 999 },
