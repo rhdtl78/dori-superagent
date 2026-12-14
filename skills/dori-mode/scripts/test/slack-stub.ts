@@ -51,6 +51,12 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (method === "bots.info") return answer({ ok: true, bot: { app_id: "A_DORI" } });
   if (method === "apps.connections.open") return answer({ ok: true, url: socketUrl() });
   if (method === "conversations.replies") {
+    if (body.include_all_metadata === "true" && body.limit === "1") {
+      const error = process.env["DORI_TEST_ROOT_ERROR"];
+      if (error) return answer({ ok: false, error });
+      const metadata = process.env["DORI_TEST_HUB_ROOT"] ? { event_type: "dori_app_message" } : undefined;
+      return answer({ ok: true, messages: [{ ts: "100.1", user: "U_DORI", metadata }] });
+    }
     if (++polls > 1) console.error(`STUB_POLL ${polls}`);
     return answer({
       ok: true,

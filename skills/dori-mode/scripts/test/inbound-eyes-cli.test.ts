@@ -87,6 +87,27 @@ test("a one-shot poll prints every reply and reacts only to the owner's own mess
   expect(out).not.toContain("reactions.add");
 });
 
+test("a ledger poll leaves only human owner replies to the hub, keeping guests and bots without eyes (#23)", async () => {
+  const proc = inbound([], { DORI_TEST_HUB_ROOT: "1" });
+  const out = await new Response(proc.stdout).text();
+  expect(await proc.exited).toBe(0);
+  expect(out.split("\n").filter((l) => l.startsWith("INBOUND own-thread"))).toEqual([
+    'INBOUND own-thread C1 100.1 102.1 U_GUEST "guest"',
+    'INBOUND own-thread C1 100.1 103.1 U_OWNER "an app as the owner"',
+  ]);
+  expect(reactions()).toEqual([]);
+});
+
+test("repeated root refusals in a thread warn once and still deliver every reply", async () => {
+  const proc = inbound([], { DORI_TEST_ROOT_ERROR: "missing_scope" });
+  const out = await new Response(proc.stdout).text();
+  expect(await proc.exited).toBe(0);
+  const lines = out.split("\n");
+  expect(lines.filter((l) => l.startsWith("INBOUND own-thread"))).toHaveLength(4);
+  expect(lines.filter((l) => l.startsWith("WARN slack conversations.replies: missing_scope;"))).toHaveLength(1);
+  expect(reactions()).toHaveLength(2);
+});
+
 test("refused reactions keep every line and print one WARN for the repeated error", async () => {
   const proc = inbound([], { DORI_TEST_REACTIONS_ERROR: "missing_scope" });
   const out = await new Response(proc.stdout).text();

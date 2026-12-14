@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { Exec } from "../../../../src/runtime/exec.ts";
 import { HcRuntime } from "../../../../src/runtime/hc/index.ts";
 import { HerdrRuntime } from "../../../../src/runtime/herdr/index.ts";
@@ -35,8 +36,11 @@ export const run: Runner = async (argv, opts = {}) => {
   };
 };
 
-export type Clock = { readonly now: () => number; readonly sleep: (ms: number) => Promise<void> };
-export const realClock: Clock = { now: () => Date.now(), sleep: (ms) => Bun.sleep(ms) };
+export type Clock = { readonly now: () => number; readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void> };
+export const realClock: Clock = {
+  now: () => Date.now(),
+  sleep: (ms, signal) => (signal ? delay(ms, undefined, { signal }) : Bun.sleep(ms)),
+};
 
 export const iso = (clock: Clock): string => new Date(clock.now()).toISOString();
 

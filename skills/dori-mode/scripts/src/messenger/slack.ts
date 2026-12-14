@@ -36,11 +36,12 @@ export class Slack {
     };
   }
 
-  async call(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async call(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const form = FORM_METHODS.has(method);
     const res = await withBackoff(this.http, this.clock, {
       method: "POST",
       url: `${this.base}/${method}`,
+      ...(signal && { signal }),
       headers: form
         ? { ...this.headers(false), "Content-Type": "application/x-www-form-urlencoded; charset=utf-8" }
         : this.headers(true),
