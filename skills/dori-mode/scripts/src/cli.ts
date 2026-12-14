@@ -54,6 +54,8 @@ const USAGE = `dori <command> [options]
   send <slack|telegram|discord> --to TARGET (--text TEXT | --body-file FILE|-) [--thread ID] [--edit ID]
                                        --body-file: multi-line text from a file or stdin (-); Slack shows its paragraphs and lists as blocks, --text is then the fallback
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
+  send app --to PROJECT [--thread ID] (--text TEXT | --body-file FILE|-)
+                                       start a thread or reply through the local dori-app hub
   ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other]
             [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]
                                        --body: context under the question; --option-note: one line shown with option N; --recommend: option number
@@ -64,6 +66,7 @@ const USAGE = `dori <command> [options]
   ask cancel <id>                      (the lead) cancel an open question and show it cancelled in Slack
   presence <slack|discord>             keep the account shown as online until stopped
   transcribe <audio-file>              run hooks.transcribe and print the text
+  inbound app [--loop MIN]             print owner messages from the local hub, then acknowledge them
   inbound slack|telegram [--loop MIN] [--socket]
                                       print INBOUND lines: Slack unread thread replies (--socket: also DMs and @mentions over
                                       Socket Mode) / Telegram owner DMs, edits and media + configured topic

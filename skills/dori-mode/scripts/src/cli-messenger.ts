@@ -1,6 +1,7 @@
 /** dori send, presence, inbound and transcribe: the messengers. */
 import { sendContent } from "./cli-body.ts";
 import { type Command, die, envSlackToken, every, slackAuth } from "./cli-context.ts";
+import { AppHub, appInboundLoop } from "./messenger/app-hub.ts";
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
@@ -36,33 +37,35 @@ export const slackClient = (ledgerDir?: string): Slack =>
 
 const send: Command = async (cli) => {
   const { key, need, opt, values, config } = cli;
-  const platform = key ?? die("send needs slack, telegram or discord");
+  const platform = key ?? die("send needs slack, telegram, discord or app");
   const to = need("to");
   const { text, blocks } = await sendContent(cli, platform);
   const token = (name: string) => process.env[name] ?? die(`${name} is not set`);
   // An empty --thread or --edit ("$UNSET") would post a new top-level message instead of replying or editing.
   const present = (flag: string): string | undefined =>
     values[flag] === undefined ? undefined : opt(flag) || die(`--${flag} is empty: leave it out to post a new message`);
-  if (platform === "slack") {
+  // Only an omitted id means a new message. A bad --thread must not fall back to a new thread or General.
+  const id = (flag: string, what: string): number | undefined => {
+    if (values[flag] === undefined) return undefined;
+    const value = opt(flag) ?? "";
+    return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
+      ? Number(value)
+      : die(`--${flag} must be a ${what} id, a whole number above 0`);
+  };
+  if (platform === "app") {
+    if (values["edit"] !== undefined) die("--edit is not supported on app");
+    const message = await new AppHub().send(to, id("thread", "thread"), text);
+    console.log(`SENT ${message.id} thread=${message.threadId}`);
+  } else if (platform === "slack") {
     const ts = present("edit");
     const threadTs = present("thread");
     const slack = slackClient(config.stateDir);
     if (ts !== undefined) await slack.edit(to, ts, text, blocks);
     else console.log(`SENT ${(await slack.post(to, text, threadTs, blocks)).ts}`);
   } else if (platform === "telegram") {
-    // Number("telegram:-1001/42") is NaN, and the Telegram target drops a falsy threadId, so a bad --thread
-    // would post to the group's General topic. A flag given empty (--thread "$UNSET") is refused too: no topic
-    // means leaving the flag out.
-    const id = (flag: string, what: string): number | undefined => {
-      if (values[flag] === undefined) return undefined;
-      const value = opt(flag) ?? "";
-      return /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
-        ? Number(value)
-        : die(`--${flag} must be a Telegram ${what} id, a whole number above 0`);
-    };
-    const threadId = id("thread", "topic");
+    const threadId = id("thread", "Telegram topic");
     const target = { chatId: to, ...(threadId !== undefined ? { threadId } : {}) };
-    const messageId = id("edit", "message");
+    const messageId = id("edit", "Telegram message");
     const tg = new Telegram(fetchHttp, realClock, token("DORI_TELEGRAM_TOKEN"));
     if (messageId !== undefined) await tg.edit(target, messageId, text);
     else console.log(`SENT ${await tg.send(target, text)}`);
@@ -189,8 +192,12 @@ const slackSocket = (
 const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   const minutes = loopMinutes();
   if (values["socket"] && key !== "slack") die("--socket is for slack only");
+  if (key === "app")
+    return await appInboundLoop(new AppHub(), minutes, async (line) => {
+      await Bun.write(Bun.stdout, `${line}\n`);
+    });
   if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
-  if (key !== "slack") die("inbound supports slack or telegram");
+  if (key !== "slack") die("inbound supports slack, telegram or app");
   const ledger = new ThreadLedger(`${config.stateDir}/slack-threads.json`);
   const slack = slackClient(config.stateDir);
   const told = new Set<string>();
