@@ -234,10 +234,12 @@ test("rerunning the same create without --client-id sends the same key, another 
   await cli("app", "project", "create", "--name", "budget-app", "--conversation", "12");
   await cli("app", "project", "create", "--name", "budget-app", "--conversation", "12");
   await cli("app", "project", "create", "--name", "budget-app");
+  await cli("app", "project", "create", "--name", "budget-app", "--conversation", "12", "--public");
   const keys = requests.map((r) => (r.body as Record<string, unknown> | undefined)?.["clientId"]);
   expect(keys[0]).toMatch(/^create-[0-9a-f]{32}$/);
   expect(keys[1]).toBe(keys[0]);
   expect(keys[2]).not.toBe(keys[0]);
+  expect(keys[3]).not.toBe(keys[0]);
 });
 
 test("an archive receipt that does not say archived, and an inherited verb name, print no success", async () => {
