@@ -5,6 +5,7 @@ export type HttpRequest = {
   readonly url: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string | FormData | Uint8Array<ArrayBuffer>;
+  readonly signal?: AbortSignal;
 };
 export type HttpResponse = {
   readonly status: number;
@@ -14,7 +15,8 @@ export type HttpResponse = {
 export type Http = (req: HttpRequest) => Promise<HttpResponse>;
 
 export const fetchHttp: Http = async (req) => {
-  const res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body });
+  const { url, ...init } = req;
+  const res = await fetch(url, init);
   const headers: Record<string, string> = {};
   res.headers.forEach((v, k) => {
     headers[k.toLowerCase()] = v;
@@ -52,13 +54,14 @@ export const withBackoff = async (
 ): Promise<HttpResponse> => {
   let last: HttpResponse | undefined;
   for (let attempt = 0; attempt < policy.attempts; attempt++) {
+    req.signal?.throwIfAborted();
     last = await http(req);
     if (last.status !== 429 && last.status < 500) return last;
     const header = Number(last.headers["retry-after"]);
     const fromBody = retryAfterFromBody?.(last.body);
     const waitS = Number.isFinite(header) && header > 0 ? header : fromBody;
     const waitMs = waitS !== undefined ? waitS * 1000 : Math.min(policy.maxMs, policy.baseMs * 2 ** attempt);
-    if (attempt < policy.attempts - 1) await clock.sleep(Math.min(policy.maxMs, waitMs));
+    if (attempt < policy.attempts - 1) await clock.sleep(Math.min(policy.maxMs, waitMs), req.signal);
   }
   return last as HttpResponse;
 };

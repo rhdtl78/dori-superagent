@@ -91,6 +91,7 @@ const inbound = (replies: readonly object[] = [], slackAnswers: Promise<void> = 
           });
           return { send: () => {}, close: () => {} };
         },
+        classify: announce.classify,
         hear: (channel, rootTs, ts) => ledger.hear(channel, rootTs, ts),
         sleep: async () => {},
         after: () => () => {},
@@ -103,10 +104,9 @@ const inbound = (replies: readonly object[] = [], slackAnswers: Promise<void> = 
     );
     await Promise.all(settled);
   };
-  const poll = async () => {
-    await announce(await pollSlackInbound(slack, ledger, SELF));
-  };
-  return { lines, reacted, roots, ledger, socket, poll, polled: () => pollSlackInbound(slack, ledger, SELF) };
+  const polled = () => pollSlackInbound(slack, ledger, { ...SELF, classify: announce.classify });
+  const poll = async () => announce(await polled());
+  return { lines, reacted, roots, ledger, socket, poll, polled };
 };
 
 test("Socket Mode leaves hub replies to the app, even untracked mentions and DMs (#23)", async () => {

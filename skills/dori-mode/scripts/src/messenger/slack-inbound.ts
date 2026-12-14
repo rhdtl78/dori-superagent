@@ -10,6 +10,8 @@ export type Inbound = {
   readonly channel: string;
   readonly ts: string;
   readonly threadTs?: string | undefined;
+  /** A per-message verdict, including a failed lookup's false. Never look up a recorded reply again. */
+  readonly hubThread?: boolean;
   readonly user?: string | undefined;
   /** Set when an app posted it, even under a person's user ID: such a message is not the owner typing. */
   readonly botId?: string | undefined;
@@ -21,29 +23,30 @@ export const slackInboundLine = (i: Inbound): string =>
   `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
 
 /**
- * Prints INBOUND lines and starts the "eyes" read receipt on each of the owner's own messages the moment its line is
- * out, instead of after the lead has reasoned about the line (#6). A reaction runs beside the inbox, never in its way:
- * one waiting out a 429 holds back no later line, no other receipt and no next poll, so callers do not await the
- * returned promise. It settles once the batch's reactions have; a failed Slack request is warned, never rethrown.
- * Socket Mode and the poll share one announcer, so a message either one already printed (its last 500, by channel and
- * ts) is skipped: a redelivered event, an `app_mention` beside its `message`, a reply the poll walked meanwhile.
+ * Both sources classify owner replies before recording them, then share the last 500 printed channel/ts pairs.
+ * Eyes start as each owner line prints. The returned promise includes reactions; the queue and next poll do not,
+ * so one reaction waiting out a 429 delays neither another receipt nor another line (#6).
  */
 export const announceSlackInbound = (slack: Slack, self: SlackIdentity, output: SlackInbox) => {
   const { ownerId, print, warn } = output;
-  const isHubThread = hubThreadFilter(slack, self, warn);
+  const isHubThread = hubThreadFilter(slack, self, output);
   const printed = new Set<string>();
+  const fromOwner = (i: Inbound) => !!ownerId && i.user === ownerId && !i.botId;
+  const classify = async (i: Inbound): Promise<Inbound> => {
+    if (!i.threadTs || !fromOwner(i)) return i;
+    return { ...i, hubThread: await isHubThread(i.channel, i.threadTs) };
+  };
   const deliver = async (batch: readonly Inbound[], reactions: Promise<void>[]) => {
     for (const i of batch) {
       const key = `${i.channel}:${i.ts}`;
-      const fromOwner = !!ownerId && i.user === ownerId && !i.botId;
-      if (printed.has(key) || (fromOwner && i.threadTs && (await isHubThread(i.channel, i.threadTs)))) continue;
+      if (printed.has(key) || (i.hubThread ?? (await classify(i)).hubThread)) continue;
       print(slackInboundLine(i));
       if (i.ts) {
         printed.add(key);
         const oldest = printed.values().next();
         if (printed.size > 500 && !oldest.done) printed.delete(oldest.value);
       }
-      if (!fromOwner || !i.ts) continue;
+      if (!fromOwner(i) || !i.ts) continue;
       reactions.push(
         slack.react(i.channel, i.ts, "eyes").catch((e: unknown) => {
           const reason =
@@ -53,17 +56,19 @@ export const announceSlackInbound = (slack: Slack, self: SlackIdentity, output: 
       );
     }
   };
-  // Poll and socket batches can overlap. Queue lookups and prints, but never queue behind a reaction.
+  // Direct batches without a ledger verdict still need an ordered lookup.
   let queue = Promise.resolve();
-  return async (batch: readonly Inbound[]): Promise<void> => {
+  const announce = async (batch: readonly Inbound[]): Promise<void> => {
     const reactions: Promise<void>[] = [];
     queue = queue.then(() => deliver(batch, reactions)).catch(() => warn("slack inbound: failed to deliver batch"));
     await queue;
     await Promise.all(reactions);
   };
+  return Object.assign(announce, { classify });
 };
 
 type SlackInbox = {
+  readonly deadline?: (ms: number) => AbortSignal;
   readonly ownerId: string | undefined;
   readonly print: (line: string) => void;
   readonly warn: (message: string) => void;
@@ -84,6 +89,7 @@ type ThreadView = { readonly root_msg?: Msg & { readonly channel?: string }; rea
 type Counted = { readonly id: string; readonly has_unreads?: boolean; readonly mention_count?: number };
 
 export type InboundOptions = SlackIdentity & {
+  readonly classify?: (i: Inbound) => Promise<Inbound>;
   readonly threadsViewLimit?: number;
   /** Told when a call is skipped because this token cannot make it; the caller decides how often to repeat it. */
   readonly warn?: (message: string) => void;
@@ -180,8 +186,7 @@ export const pollSlackInbound = async (
     mpims?: readonly Counted[];
   };
 
-  // Every Slack request is above and nothing is marked seen until all have answered: a poll that fails part way
-  // leaves the ledger as it was, so neither the next poll nor Socket Mode skips a reply this one never printed.
+  // Stage both sources: even the threads view must not advance a watermark while a lookup is still pending.
   for (const t of view.threads ?? []) {
     const channel = t.root_msg?.channel;
     if (!channel) continue;
@@ -196,27 +201,17 @@ export const pollSlackInbound = async (
         botId: m.bot_id,
         text: m.text,
       });
-      if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
     }
   }
 
   const walked = walks.map(({ t, messages }) => {
     let newest = t.seenTs;
-    const replies: (Msg & { readonly ts: string })[] = [];
+    const replies: Inbound[] = [];
     for (const m of messages) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
-      if (fromOthers(m)) replies.push({ ...m, ts: m.ts });
-    }
-    return { t, newest, replies };
-  });
-  // Settled against the ledger as it is now, not as listed: Socket Mode may have heard a reply while Slack answered.
-  const fresh = await ledger.walk(
-    walked.map(({ t, newest, replies }) => ({ t, newest, ts: replies.map((m) => m.ts) })),
-  );
-  for (const [n, { t, replies }] of walked.entries())
-    for (const m of replies.filter((m) => fresh[n]?.includes(m.ts)))
-      add({
+      if (!fromOthers(m) || t.heard?.includes(m.ts) || seen.has(`${t.channel}:${m.ts}`)) continue;
+      replies.push({
         source: "own-thread",
         channel: t.channel,
         ts: m.ts,
@@ -225,6 +220,21 @@ export const pollSlackInbound = async (
         botId: m.bot_id,
         text: m.text,
       });
+    }
+    return { t, newest, replies };
+  });
+  if (opts.classify) {
+    for (const batch of [out, ...walked.map((w) => w.replies)])
+      for (const [n, i] of batch.entries()) batch[n] = await opts.classify(i);
+  }
+  for (const i of out) if (i.threadTs) await ledger.markSeen(i.channel, i.threadTs, i.ts);
+  // Settled against the ledger as it is now, not as listed: Socket Mode may have heard a reply while Slack answered.
+  const fresh = await ledger.walk(
+    walked.map(({ t, newest, replies }) => ({ t, newest, ts: replies.map((m) => m.ts) })),
+  );
+  for (const [n, { replies }] of walked.entries()) {
+    for (const i of replies) if (fresh[n]?.includes(i.ts)) add(i);
+  }
 
   for (const c of [
     ...(counts.ims ?? []),

@@ -8,7 +8,7 @@ import { Slack } from "./messenger/slack.ts";
 import { AskStore, answerSlackAsk } from "./messenger/slack-ask.ts";
 import { relayAnswersElsewhere } from "./messenger/slack-ask-elsewhere.ts";
 import { type SlackIdentity, slackIdentity } from "./messenger/slack-identity.ts";
-import { announceSlackInbound, type Inbound, pollSlackInbound } from "./messenger/slack-inbound.ts";
+import { announceSlackInbound, pollSlackInbound } from "./messenger/slack-inbound.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { runSlackSocket } from "./messenger/slack-socket.ts";
 import { Telegram } from "./messenger/telegram.ts";
@@ -156,7 +156,7 @@ const telegramInbound = async (stateDir: string, minutes: number): Promise<void>
 const slackSocket = (
   ledger: ThreadLedger,
   self: SlackIdentity,
-  announce: (batch: readonly Inbound[]) => Promise<void>,
+  announce: ReturnType<typeof announceSlackInbound>,
   interact: (payload: unknown) => Promise<void>,
   warn: (message: string) => void,
 ): Promise<void> => {
@@ -176,6 +176,7 @@ const slackSocket = (
       ws.addEventListener("error", () => ws.close());
       return { send: (data) => ws.send(data), close: () => ws.close() };
     },
+    classify: announce.classify,
     hear: (channel, rootTs, ts) => ledger.hear(channel, rootTs, ts),
     sleep: (ms) => Bun.sleep(ms),
     after: (ms, callback) => {
@@ -227,7 +228,8 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   const socket = values["socket"] ? slackSocket(ledger, self, announce, interact, warn) : undefined;
   console.log("INBOUND_READY slack");
   // Reactions are not awaited, so none delays the next poll; the process still lives until they land.
-  const poll = every(minutes, async () => void announce(await pollSlackInbound(slack, ledger, { ...self, warn })));
+  const pollOptions = { ...self, warn, classify: announce.classify };
+  const poll = every(minutes, async () => void announce(await pollSlackInbound(slack, ledger, pollOptions)));
   // A one-shot run (no loop, no socket) relays once and exits like the poll; a staying inbound keeps relaying.
   const relay = every(minutes > 0 || socket ? RELAY_EVERY_MIN : 0, relayAnswersElsewhere(askDeps));
   await Promise.all([poll, socket, relay]);

@@ -93,6 +93,7 @@ export type SocketDeps = {
   ) => SocketConnection;
   /** `ThreadLedger.hear`: read fresh, so threads other processes recorded count too. */
   readonly hear: (channel: string, rootTs: string, ts: string) => Promise<Hearing>;
+  readonly classify?: (i: Inbound) => Promise<Inbound>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly after: (ms: number, callback: () => void) => () => void;
   /** Told once, on the first hello, so a reconnect does not wake a watcher. */
@@ -109,13 +110,12 @@ const MAX_BACKOFF_MS = 60_000;
 /** A half-open connection never closes on its own, so this long with no frame reopens it. */
 export const IDLE_MS = 10 * 60_000;
 
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-
 /**
  * A message in a ledger thread is recorded before it is printed: a ledger that cannot be written leaves it to the
  * poll rather than printing it twice. One already seen or heard, and a channel reply outside the ledger, is dropped.
  */
-const deliver = async (i: Inbound, deps: SocketDeps): Promise<void> => {
+const deliver = async (candidate: Inbound, deps: SocketDeps): Promise<void> => {
+  const i = deps.classify ? await deps.classify(candidate) : candidate;
   const hearing = i.threadTs ? await deps.hear(i.channel, i.threadTs, i.ts) : "untracked";
   if (hearing === "heard") deps.emit({ ...i, source: "own-thread" });
   else if (hearing === "untracked" && i.source !== "own-thread") deps.emit(i);
@@ -170,7 +170,9 @@ const connection = (url: string, run: Run): Promise<boolean> =>
         const frame = readSocketFrame(raw, self);
         // Acked on arrival, never behind earlier frames' work: Slack redelivers what it does not see acked in 3 s.
         if (frame.ack) conn?.send(JSON.stringify({ envelope_id: frame.ack }));
-        queue = queue.then(() => handle(frame)).catch((e: unknown) => deps.warn(`slack socket: ${message(e)}`));
+        queue = queue
+          .then(() => handle(frame))
+          .catch((e: unknown) => deps.warn(`slack socket: ${e instanceof Error ? e.message : String(e)}`));
       },
       closed: end,
     });
@@ -196,7 +198,7 @@ export const runSlackSocket = async (self: SlackIdentity, deps: SocketDeps, sign
     try {
       if (await connection(await deps.open(), run)) backoff = FIRST_BACKOFF_MS;
     } catch (e) {
-      deps.warn(`slack socket: ${message(e)}`);
+      deps.warn(`slack socket: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (signal?.aborted) return;
     await deps.sleep(backoff);
