@@ -54,12 +54,12 @@ const cli = (command: string, ...args: string[]) =>
 const inbound = "GET /lead/inbound";
 const ack = "POST /lead/inbound/ack";
 const json = "application/json";
-const first = { projectId: "notes", threadId: 42, id: 73, text: `한글\n"${"a".repeat(400)}"\nend` };
-const second = { projectId: "other", threadId: 7, id: 99, text: "next" };
+const first = { project: "p3", threadId: 42, id: 73, text: `한글\n"${"a".repeat(400)}"\nend` };
+const second = { project: "-", threadId: 7, id: 99, text: "next" };
 const lines = [
   "INBOUND_READY app",
-  `INBOUND app notes 42 73 owner ${JSON.stringify(first.text)}`,
-  'INBOUND app other 7 99 owner "next"',
+  `INBOUND app p3 42 73 owner ${JSON.stringify(first.text)}`,
+  'INBOUND app - 7 99 owner "next"',
 ] as const;
 const batch = () => Response.json({ messages: [first, second] });
 
@@ -98,8 +98,10 @@ test("empty or malformed batches never produce an owner line or an ack", async (
     [],
     null,
     [{ ...first, text: null }],
-    [{ ...first, projectId: "a\nINBOUND" }],
-    [{ ...first, projectId: 7 }],
+    [{ ...first, project: "a\nINBOUND" }],
+    [{ ...first, project: 7 }],
+    [{ ...first, project: "notes" }],
+    [{ ...first, project: "p0" }],
     [{ ...first, threadId: -1 }],
     [{ ...first, threadId: 3.5 }],
     [{ ...first, id: 0 }],
@@ -142,21 +144,21 @@ test("hub down warns once per error, keeps polling and delivers after recovery",
   expect(requests.map((r) => r.route)).toEqual([inbound, inbound, inbound, ack]);
 });
 
-const send = (...args: string[]) => cli("send", "--to", "notes", ...args);
-const receipt = { id: 81, threadId: 42, projectId: "notes" };
+const send = (...args: string[]) => cli("send", ...args);
+const receipt = { id: 81, threadId: 42, project: "-" as const };
 
-test("send starts a thread or replies from a file with a fresh UUID for each invocation", async () => {
+test("send starts a project-less conversation or replies from a file with a fresh UUID for each invocation", async () => {
   serve(() => Response.json({ message: receipt }, { status: 201 }));
   const file = join(state.dir, "message");
   writeFileSync(file, "line one\nline two\n");
-  const sent = { code: 0, out: "SENT 81 thread=42", err: "" };
-  expect(await send("--text", "hello")).toEqual(sent);
+  const sent = { code: 0, out: "SENT 81 thread=42 project=-", err: "" };
+  expect(await send("--new", "--text", "hello")).toEqual(sent);
   expect(await send("--thread", "42", "--body-file", file)).toEqual(sent);
   const route = "POST /lead/messages";
   const clientId = expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   expect(requests).toEqual([
-    { route, type: json, body: { projectId: "notes", text: "hello", clientId } },
-    { route, type: json, body: { projectId: "notes", threadId: 42, text: "line one\nline two", clientId } },
+    { route, type: json, body: { new: true, text: "hello", clientId } },
+    { route, type: json, body: { threadId: 42, text: "line one\nline two", clientId } },
   ]);
   expect(new Set(requests.map((r) => (r.body as { clientId: string }).clientId)).size).toBe(2);
 });
@@ -168,16 +170,16 @@ test("send refuses a bad thread, edits and unsafe text without posting", async (
     expect(await send("--text", "hello", ...flags)).toEqual({
       code: 1,
       out: "",
-      err: "--thread must be a thread id, a whole number above 0",
+      err: "--thread must be a conversation id, a whole number above 0",
     });
   }
   for (const flags of [["--edit", "81"], ["--edit", ""], ["--edit"]])
-    expect(await send("--text", "hello", ...flags)).toEqual({
+    expect(await send("--new", "--text", "hello", ...flags)).toEqual({
       code: 1,
       out: "",
       err: "--edit is not supported on app",
     });
-  expect((await send("--text", "$(x)")).err).toContain("message text contains $(");
+  expect((await send("--new", "--text", "$(x)")).err).toContain("message text contains $(");
   expect(requests).toEqual([]);
 });
 
@@ -193,7 +195,7 @@ test("HTTP refusals are one-line messenger errors and never retried", async () =
     return Response.json({ error }, { status });
   });
   for (const [status, error] of errors)
-    expect(await send("--text", "hello")).toEqual({
+    expect(await send("--new", "--text", "hello")).toEqual({
       code: 1,
       out: "",
       err: `app messages: HTTP ${status} ${error.replace("\n", " ")}`,
@@ -209,34 +211,37 @@ test("a lost response retries the same draft once, including its clientId", asyn
     await response.text();
     throw new Error("lost response");
   });
-  expect(await hub.send("notes", 42, "reply")).toEqual(receipt);
+  expect(await hub.reply(42, "reply")).toEqual(receipt);
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
-  await expect(hub.send("notes", 42, "another")).rejects.toBeInstanceOf(MessengerError);
+  await expect(hub.reply(42, "another")).rejects.toBeInstanceOf(MessengerError);
   expect(requests).toHaveLength(4);
 });
 
 test("malformed receipts never print SENT", async () => {
   serve(() => (requests.length === 1 ? new Response("not JSON") : Response.json({ message: { id: 81 } })));
   for (const err of ["app messages: HTTP 200 invalid JSON", "app: invalid message receipt"])
-    expect(await send("--text", "hello")).toEqual({ code: 1, out: "", err });
+    expect(await send("--new", "--text", "hello")).toEqual({ code: 1, out: "", err });
   expect(requests).toHaveLength(2);
 });
 
-test("a receipt for another project or thread is not reported as SENT or retried", async () => {
-  const wrong = [
-    { ...receipt, projectId: "COTHER" },
+test("receipts naming a folded conversation or a moved project are reported as where the message is now, not refused", async () => {
+  const now = [
+    { ...receipt, project: "p9" },
     { ...receipt, threadId: 999 },
   ];
-  serve(() => Response.json({ message: wrong[requests.length - 1] }));
-  const refused = { code: 1, out: "", err: "app: invalid message receipt" };
-  expect(await send("--text", "hello")).toEqual(refused);
-  expect(await send("--thread", "42", "--text", "reply")).toEqual(refused);
+  serve(() => Response.json({ message: now[requests.length - 1] }));
+  expect(await send("--new", "--text", "hello")).toEqual({ code: 0, out: "SENT 81 thread=42 project=p9", err: "" });
+  expect(await send("--thread", "42", "--text", "reply")).toEqual({
+    code: 0,
+    out: "SENT 81 thread=999 project=-",
+    err: "",
+  });
   expect(requests).toHaveLength(2);
 });
 
 test("the lead client refuses to follow redirects", async () => {
   serve(() => Response.json({ error: "moved" }, { status: 307, headers: { location: "/other" } }));
-  expect(await send("--text", "hello")).toEqual({ code: 1, out: "", err: "app messages: HTTP 307 moved" });
+  expect(await send("--new", "--text", "hello")).toEqual({ code: 1, out: "", err: "app messages: HTTP 307 moved" });
   expect(requests).toHaveLength(1);
 });

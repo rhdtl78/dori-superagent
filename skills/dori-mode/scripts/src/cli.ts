@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 
+import { appCommands } from "./cli-app.ts";
 import { askCommands } from "./cli-ask.ts";
 import { type Command, die, makeCli } from "./cli-context.ts";
 import { journalCommands, journalErrors } from "./cli-journal.ts";
@@ -54,8 +55,11 @@ const USAGE = `dori <command> [options]
   send <slack|telegram|discord> --to TARGET (--text TEXT | --body-file FILE|-) [--thread ID] [--edit ID]
                                        --body-file: multi-line text from a file or stdin (-); Slack shows its paragraphs and lists as blocks, --text is then the fallback
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
-  send app --to PROJECT [--thread ID] (--text TEXT | --body-file FILE|-)
-                                       start a thread or reply through the local dori-app hub
+  send app (--thread ID | --new [--project p<id>|NAME]) (--text TEXT | --body-file FILE|-)
+                                       reply in a dori-app conversation, or start one in a project or project-less
+  app project ls [--json]              dori-app projects: p<id> name channel last-activity conversations [archived]
+  app project attach --conversation ID (--project p<id>|NAME | --none)
+                                       move a conversation into a project, or out of every project
   ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other]
             [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]
                                        --body: context under the question; --option-note: one line shown with option N; --recommend: option number
@@ -129,6 +133,11 @@ const flags = parseArgs({
     wait: { type: "boolean" },
     cancel: { type: "boolean" },
     timeout: { type: "string" },
+    new: { type: "boolean" },
+    project: { type: "string" },
+    conversation: { type: "string" },
+    none: { type: "boolean" },
+    json: { type: "boolean" },
   },
 });
 
@@ -138,6 +147,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...opsCommands,
   ...messengerCommands,
   ...askCommands,
+  ...appCommands,
 };
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
 
