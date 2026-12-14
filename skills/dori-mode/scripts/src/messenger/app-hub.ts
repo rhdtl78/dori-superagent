@@ -16,18 +16,24 @@ export type Project = {
   conversationCount: number;
 };
 type Moved = { conversation: number; project: ProjectRef; moved: boolean };
+type Made = { project: ProjectRef; name: string; channel: string; created?: boolean };
 type HubReply = {
   message?: Receipt;
   messages?: OwnerMessage[];
   acked?: number;
   projects?: Project[];
   error?: string;
-} & Partial<Moved>;
+} & Partial<Moved> &
+  Partial<Made>;
 const ACK_LIMIT = 100;
 
 const positive = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) > 0;
 export const projectRef = (id: number | null): ProjectRef => (id === null ? "-" : `p${id}`);
 const isRef = (s: unknown): s is ProjectRef => typeof s === "string" && /^(p[1-9]\d*|-)$/.test(s);
+const isMade = (r: unknown): r is Made => {
+  const m = r as Made | undefined;
+  return isRef(m?.project) && m.project !== "-" && typeof m.name === "string" && typeof m.channel === "string";
+};
 const validIds = (m: Receipt): boolean => positive(m?.id) && positive(m.threadId) && isRef(m.project);
 const isProject = (p: Project): boolean =>
   positive(p?.id) &&
@@ -103,6 +109,34 @@ export class AppHub {
     if (!Array.isArray(reply?.projects) || !reply.projects.every(isProject))
       throw new MessengerError("app: invalid project list", status);
     return reply.projects;
+  }
+
+  /** Makes a project with its own Slack channel (private unless `isPublic`); the same `clientId` again returns it. */
+  async create(name: string, isPublic: boolean, conversation: number | null, clientId: string): Promise<Made> {
+    const body = {
+      name,
+      clientId,
+      ...(isPublic ? { public: true } : {}),
+      ...(conversation === null ? {} : { conversation }),
+    };
+    const { reply, status } = await this.request("projects", body, true);
+    if (!isMade(reply) || reply.name !== name) throw new MessengerError("app: invalid project receipt", status);
+    return reply;
+  }
+
+  /** Makes a channel the hub already mirrors a project. */
+  async adopt(channel: string, name: string | undefined): Promise<Made> {
+    const { reply, status } = await this.request("projects/adopt", {
+      channel,
+      ...(name === undefined ? {} : { name }),
+    });
+    if (!isMade(reply) || reply.channel !== channel) throw new MessengerError("app: invalid project receipt", status);
+    return reply;
+  }
+
+  async archive(id: number): Promise<void> {
+    const { reply, status } = await this.request(`projects/${id}/archive`, {});
+    if (reply?.project !== projectRef(id)) throw new MessengerError("app: invalid archive receipt", status);
   }
 
   /** Moves a conversation into a project, or out of every project with null. Only the lead decides this. */

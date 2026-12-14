@@ -42,21 +42,51 @@ const projectLine = (p: Project): string =>
     ...(p.archived ? ["archived"] : []),
   ].join(" ");
 
-const app: Command = async ({ key, positionals, values, opt }) => {
-  if (key !== "project") die("app supports: app project ls|attach");
-  const hub = new AppHub();
-  const verb = positionals[1];
-  if (verb === "ls") {
+type Verb = (cli: Cli, hub: AppHub) => Promise<void>;
+
+const verbs: Readonly<Record<string, Verb>> = {
+  ls: async ({ values }, hub) => {
     const projects = await hub.projects();
     if (values["json"]) console.log(JSON.stringify(projects));
     else for (const p of projects) console.log(projectLine(p));
-  } else if (verb === "attach") {
+  },
+  attach: async ({ values, opt }, hub) => {
     const conversation = conversationId(opt("conversation"), "conversation");
     const none = values["none"] === true;
     if (none === (values["project"] !== undefined)) die("give exactly one of --project p<id>|NAME and --none");
     const moved = await hub.attach(conversation, none ? null : await resolveProject(hub, opt("project")));
     console.log(`ATTACHED ${moved.conversation} ${moved.project} ${moved.moved ? "moved" : "unchanged"}`);
-  } else die("app project supports ls and attach");
+  },
+  // A rerun with the same --client-id finishes or returns the same project instead of making a second channel.
+  create: async ({ values, opt }, hub) => {
+    const name = opt("name") || die("--name is required: the project's Slack channel name");
+    const conversation =
+      values["conversation"] === undefined ? null : conversationId(opt("conversation"), "conversation");
+    const made = await hub.create(
+      name,
+      values["public"] === true,
+      conversation,
+      opt("client-id") || crypto.randomUUID(),
+    );
+    console.log(`${made.created ? "CREATED" : "EXISTS"} ${made.project} ${made.name} ${made.channel}`);
+  },
+  adopt: async ({ opt }, hub) => {
+    const channel = opt("channel") ?? "";
+    if (!/^[CG][A-Z0-9]+$/.test(channel)) die("--channel must be a Slack channel id (C... or G...)");
+    const made = await hub.adopt(channel, opt("name") || undefined);
+    console.log(`ADOPTED ${made.project} ${made.name} ${made.channel}`);
+  },
+  archive: async ({ positionals }, hub) => {
+    const id = /^p([1-9]\d*)$/.exec(positionals[2] ?? "")?.[1] ?? die("archive takes the project as p<id>");
+    await hub.archive(Number(id));
+    console.log(`ARCHIVED p${id}`);
+  },
+};
+
+const app: Command = async (cli) => {
+  if (cli.key !== "project") die("app supports: app project ls|attach|create|adopt|archive");
+  const verb = verbs[cli.positionals[1] ?? ""] ?? die("app project supports ls, attach, create, adopt and archive");
+  await verb(cli, new AppHub());
 };
 
 export const appCommands: Readonly<Record<string, Command>> = { app };

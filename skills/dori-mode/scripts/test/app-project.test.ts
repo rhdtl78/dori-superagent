@@ -169,3 +169,60 @@ test("a name shaped like p<id> picks the project of that name when no project ha
     "SENT 9 thread=30 project=p7",
   );
 });
+
+test("project create posts once with a client id and prints CREATED, or EXISTS when the hub already made it", async () => {
+  serve((_, body) =>
+    Response.json(
+      { project: "p9", name: body?.["name"], channel: "C9", created: body?.["clientId"] !== "lead-create-0001" },
+      { status: 201 },
+    ),
+  );
+  expect(await cli("app", "project", "create", "--name", "budget-app", "--conversation", "12")).toEqual({
+    code: 0,
+    out: "CREATED p9 budget-app C9",
+    err: "",
+  });
+  expect(
+    await cli("app", "project", "create", "--name", "budget-app", "--client-id", "lead-create-0001", "--public"),
+  ).toEqual({
+    code: 0,
+    out: "EXISTS p9 budget-app C9",
+    err: "",
+  });
+  expect(posted()).toEqual([
+    { name: "budget-app", conversation: 12, clientId: undefined },
+    { name: "budget-app", public: true, clientId: undefined },
+  ]);
+});
+
+test("a project receipt for another name, or a refusal, prints no CREATED line", async () => {
+  serve(() =>
+    requests.length === 1
+      ? Response.json({ project: "p9", name: "other", channel: "C9" })
+      : Response.json({ error: "name-taken" }, { status: 409 }),
+  );
+  expect((await cli("app", "project", "create", "--name", "budget-app")).err).toBe("app: invalid project receipt");
+  expect(await cli("app", "project", "create", "--name", "budget-app")).toEqual({
+    code: 1,
+    out: "",
+    err: "app projects: HTTP 409 name-taken",
+  });
+});
+
+test("adopt and archive name their project; bad arguments post nothing", async () => {
+  serve((route) =>
+    Response.json(
+      route.endsWith("/archive")
+        ? { project: "p4", name: "ai-nas", archived: true }
+        : { project: "p8", name: "ops", channel: "CHID" },
+    ),
+  );
+  expect((await cli("app", "project", "adopt", "--channel", "CHID")).out).toBe("ADOPTED p8 ops CHID");
+  expect((await cli("app", "project", "archive", "p4")).out).toBe("ARCHIVED p4");
+  expect((await cli("app", "project", "adopt", "--channel", "general")).err).toBe(
+    "--channel must be a Slack channel id (C... or G...)",
+  );
+  expect((await cli("app", "project", "archive", "ai-nas")).err).toBe("archive takes the project as p<id>");
+  expect((await cli("app", "project", "create")).err).toBe("--name is required: the project's Slack channel name");
+  expect(requests.map((r) => r.route)).toEqual(["POST /lead/projects/adopt", "POST /lead/projects/4/archive"]);
+});
