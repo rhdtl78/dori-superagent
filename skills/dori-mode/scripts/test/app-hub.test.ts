@@ -225,15 +225,18 @@ test("malformed receipts never print SENT", async () => {
   expect(requests).toHaveLength(2);
 });
 
-test("a receipt for another project or thread is not reported as SENT or retried", async () => {
-  const wrong = [
+test("a reply into a folded conversation and a retried start report where the message is now, once, without a resend", async () => {
+  const now = [
     { ...receipt, project: "p9" },
     { ...receipt, threadId: 999 },
   ];
-  serve(() => Response.json({ message: wrong[requests.length - 1] }));
-  const refused = { code: 1, out: "", err: "app: invalid message receipt" };
-  expect(await send("--new", "--text", "hello")).toEqual(refused);
-  expect(await send("--thread", "42", "--text", "reply")).toEqual(refused);
+  serve(() => Response.json({ message: now[requests.length - 1] }));
+  expect(await send("--new", "--text", "hello")).toEqual({ code: 0, out: "SENT 81 thread=42 project=p9", err: "" });
+  expect(await send("--thread", "42", "--text", "reply")).toEqual({
+    code: 0,
+    out: "SENT 81 thread=999 project=-",
+    err: "",
+  });
   expect(requests).toHaveLength(2);
 });
 

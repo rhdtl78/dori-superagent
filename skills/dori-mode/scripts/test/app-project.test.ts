@@ -9,8 +9,10 @@ let state: ReturnType<typeof withState>;
 let unix: string;
 let requests: { route: string; body: Record<string, unknown> | null }[];
 let server: Bun.Server<undefined> | undefined;
+let listed: typeof projects;
 
 beforeEach(() => {
+  listed = projects;
   state = withState();
   unix = join(state.dir, "hub.sock");
   requests = [];
@@ -34,7 +36,7 @@ const serve = (reply: (route: string, body: Record<string, unknown> | null) => R
       const route = `${req.method} ${new URL(req.url).pathname}`;
       const body = req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : null;
       requests.push({ route, body });
-      return route === "GET /lead/projects" ? Response.json({ projects }) : reply(route, body);
+      return route === "GET /lead/projects" ? Response.json({ projects: listed }) : reply(route, body);
     },
   });
 };
@@ -66,7 +68,12 @@ test("send --new opens a conversation in the project named by p<id> or by name, 
     { new: true, project: 4, text: "hi", clientId: undefined },
     { new: true, project: 4, text: "hi", clientId: undefined },
   ]);
-  expect(requests.map((r) => r.route)).toEqual(["POST /lead/messages", "GET /lead/projects", "POST /lead/messages"]);
+  expect(requests.map((r) => r.route)).toEqual([
+    "GET /lead/projects",
+    "POST /lead/messages",
+    "GET /lead/projects",
+    "POST /lead/messages",
+  ]);
 });
 
 test.each([
@@ -140,4 +147,15 @@ test("a hub refusal of a move is one line, as for messages", async () => {
   expect((await cli("app", "project", "attach", "--conversation", "12", "--project", "p5")).err).toBe(
     "app conversations/12/project: HTTP 409 project-archived",
   );
+});
+
+test("a project named like another project's id is refused instead of picking one", async () => {
+  serve(() => Response.json({ error: "unexpected" }, { status: 500 }));
+  listed = [...projects, { id: 7, name: "p4", channel: "C7", archived: false, lastAt: null, conversationCount: 0 }];
+  expect(await cli("send", "app", "--new", "--project", "p4", "--text", "hi")).toEqual({
+    code: 1,
+    out: "",
+    err: "p4 names project p7 and is also the id of another project",
+  });
+  expect(posted()).toEqual([]);
 });

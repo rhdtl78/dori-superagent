@@ -74,23 +74,27 @@ export class AppHub {
     return { reply, status: response.status };
   }
 
-  /** A reply in a conversation; the hub knows its project. */
+  /**
+   * A reply in a conversation; the hub knows its project. The receipt names the conversation the reply is in now, which
+   * differs from the requested id when that conversation was folded into another, so it is reported, not refused.
+   */
   async reply(threadId: number, text: string): Promise<Receipt> {
-    return this.post({ threadId }, (m) => m.threadId === threadId, text);
+    return this.post({ threadId }, text);
   }
 
-  /** A conversation the lead opens: in a project, or project-less (the owner's DM) without one. */
+  /**
+   * A conversation the lead opens: in a project, or project-less (the owner's DM) without one. A retry the hub answers
+   * with the stored conversation reports that conversation's project now, which a move may have changed.
+   */
   async start(project: number | null, text: string): Promise<Receipt> {
-    const target = { new: true, ...(project === null ? {} : { project }) };
-    return this.post(target, (m) => m.project === projectRef(project), text);
+    return this.post({ new: true, ...(project === null ? {} : { project }) }, text);
   }
 
-  private async post(target: object, landed: (m: Receipt) => boolean, text: string): Promise<Receipt> {
+  private async post(target: object, text: string): Promise<Receipt> {
     const draft = { ...target, text: guardText(text), clientId: crypto.randomUUID() };
     const { reply, status } = await this.request("messages", draft, true);
     const message = reply?.message;
-    if (!message || !validIds(message) || !landed(message))
-      throw new MessengerError("app: invalid message receipt", status);
+    if (!message || !validIds(message)) throw new MessengerError("app: invalid message receipt", status);
     return message;
   }
 

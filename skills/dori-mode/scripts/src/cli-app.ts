@@ -10,10 +10,14 @@ const conversationId = (value: string | undefined, flag: string): number =>
 /** p<id> as INBOUND app prints it, or a project's name as `dori app project ls` shows it. */
 const resolveProject = async (hub: AppHub, ref: string | undefined): Promise<number> => {
   if (!ref) return die("--project is empty: give p<id> or a project name");
+  const projects = await hub.projects();
   const byId = /^p([1-9]\d*)$/.exec(ref);
+  const named = projects.find((p) => p.name === ref);
+  // A project named like another project's id (a project called p4 while p4 is another one) is ambiguous: refuse it.
+  if (byId && named && named.id !== Number(byId[1]))
+    return die(`${ref} names project p${named.id} and is also the id of another project`);
   if (byId) return Number(byId[1]);
-  const found = (await hub.projects()).find((p) => p.name === ref);
-  return found?.id ?? die(`no project named ${ref}; see dori app project ls`);
+  return named?.id ?? die(`no project named ${ref}; see dori app project ls`);
 };
 
 export const sendApp = async ({ values, opt }: Cli, text: string): Promise<void> => {
