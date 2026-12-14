@@ -35,14 +35,15 @@ export const announceSlackInbound = (slack: Slack, self: SlackIdentity, output: 
   const deliver = async (batch: readonly Inbound[], reactions: Promise<void>[]) => {
     for (const i of batch) {
       const key = `${i.channel}:${i.ts}`;
-      if (printed.has(key) || (await isHubThread(i))) continue;
+      const fromOwner = !!ownerId && i.user === ownerId && !i.botId;
+      if (printed.has(key) || (fromOwner && i.threadTs && (await isHubThread(i.channel, i.threadTs)))) continue;
+      print(slackInboundLine(i));
       if (i.ts) {
         printed.add(key);
         const oldest = printed.values().next();
         if (printed.size > 500 && !oldest.done) printed.delete(oldest.value);
       }
-      print(slackInboundLine(i));
-      if (!ownerId || i.user !== ownerId || i.botId || !i.ts) continue;
+      if (!fromOwner || !i.ts) continue;
       reactions.push(
         slack.react(i.channel, i.ts, "eyes").catch((e: unknown) => {
           const reason =
@@ -56,7 +57,7 @@ export const announceSlackInbound = (slack: Slack, self: SlackIdentity, output: 
   let queue = Promise.resolve();
   return async (batch: readonly Inbound[]): Promise<void> => {
     const reactions: Promise<void>[] = [];
-    queue = queue.then(() => deliver(batch, reactions));
+    queue = queue.then(() => deliver(batch, reactions)).catch(() => warn("slack inbound: failed to deliver batch"));
     await queue;
     await Promise.all(reactions);
   };

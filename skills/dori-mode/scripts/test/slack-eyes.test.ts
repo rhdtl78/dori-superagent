@@ -16,8 +16,6 @@ type Reply = { status: number; error?: string } | Error;
 const world = (replies: Reply[] = []) => {
   const log: string[] = [];
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
-    if (req.url.endsWith("/conversations.replies"))
-      return { status: 200, headers: {}, body: JSON.stringify({ ok: true, messages: [{ ts: "0.1" }] }) };
     const p = JSON.parse(String(req.body)) as Record<string, string>;
     log.push(`react:${p["channel"]}:${p["timestamp"]}:${p["name"]}`);
     const r = replies.shift() ?? { status: 200 };
