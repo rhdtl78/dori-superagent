@@ -171,17 +171,17 @@ Posts a message, or edits one with `--edit`. `--body-file` takes multi-line text
 ### `dori send app --to PROJECT [--thread ID] (--text TEXT | --body-file FILE|-)`
 Starts a thread in the project or replies to the given thread. Use the project and thread ids from `INBOUND app`, not a Slack channel and timestamp. A thread id must be a positive decimal integer; an empty `--thread` and any `--edit` are refused. Use either `--text` or a multi-line body from a file (`-` for stdin), not both.
 
-Both app commands use the hub's local Unix socket (`DORI_APP_HUB_SOCKET`, default `~/.dori/app/lead.sock`). A send prints `SENT <messageId> thread=<threadId>`. It retries a transport failure once with the same client id, so a lost response does not post twice. Running the command again makes a **new** client id. A hub refusal prints its HTTP status and error and exits non-zero.
+Both app commands use the hub's local Unix socket (`DORI_APP_HUB_SOCKET`, default `~/.dori/app/lead.sock`). A send prints `SENT <messageId> thread=<threadId>` only if the receipt matches the project and any requested thread. It retries once with the same client id if no HTTP response arrives. Once the hub returns a status, even an unreadable body does not trigger a retry. Running the command again makes a **new** client id. A hub refusal prints its HTTP status and error and exits non-zero.
 
 ### `dori inbound app [--loop MIN]`
 Prints `INBOUND_READY app`, then one line per unacknowledged owner message written in the app, oldest first. The hub excludes Slack imports and mirrors. The last field is the full text as a JSON string, including escaped newlines:
 
 ```
 INBOUND app <projectId> <threadId> <id> owner <json text>
-INBOUND app notes 42 73 owner "First line\nSecond line"
+INBOUND app C0CR7TL8LT1 42 73 owner "First line\nSecond line"
 ```
 
-Only after printing the batch does the CLI acknowledge its message ids, which marks them read in the app. A crash before acknowledgment can replay the same ids. Without `--loop` (or with `--loop 0`) it polls once, up to 100 messages, and exits. A positive interval polls every `MIN` minutes, capped at three seconds (`--loop 0.05` for three seconds). If the hub is down, it prints `WARN` once per distinct error and keeps polling in loop mode.
+The CLI prints each id once per poll, then acknowledges the printed ids in groups of at most 100, which marks them read in the app. An invalid acknowledgment count triggers a warning. A crash before acknowledgment can replay the same ids. Without `--loop` (or with `--loop 0`) it polls once and exits. A positive interval polls every `MIN` minutes, capped at three seconds (`--loop 0.05` for three seconds). If the hub is down, it prints `WARN` once per distinct error and keeps polling in loop mode.
 
 ### `dori presence <slack|discord>`
 Keeps the account shown as online until stopped.

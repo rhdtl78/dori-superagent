@@ -3,9 +3,10 @@ import { join } from "node:path";
 
 import { guardText, MessengerError } from "./http.ts";
 
-type Receipt = { id: number; threadId: number };
-type OwnerMessage = Receipt & { projectId: string; text: string };
-type HubReply = { message?: Receipt; messages?: OwnerMessage[]; error?: string };
+type Receipt = { id: number; threadId: number; projectId: string };
+type OwnerMessage = Receipt & { text: string };
+type HubReply = { message?: Receipt; messages?: OwnerMessage[]; acked?: number; error?: string };
+const ACK_LIMIT = 100;
 
 const validIds = (m: Receipt): boolean =>
   Number.isSafeInteger(m?.id) && m.id > 0 && Number.isSafeInteger(m.threadId) && m.threadId > 0;
@@ -18,9 +19,8 @@ export class AppHub {
     private readonly http: (url: string, init: BunFetchRequestInit) => Promise<Response> = fetch,
   ) {}
 
-  private async request(path: string, body?: object, retry = false): Promise<HubReply> {
+  private async request(path: string, body?: object, retry = false): Promise<{ reply: HubReply; status: number }> {
     let response: Response;
-    let raw: string;
     try {
       response = await this.http(`http://hub/lead/${path}`, {
         unix: this.unix,
@@ -29,15 +29,15 @@ export class AppHub {
         signal: AbortSignal.timeout(10_000),
         ...(body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       });
-      raw = await response.text();
     } catch (e) {
       // A lost response may already have committed the send. Retry that exact draft, never an HTTP refusal.
       if (retry) return this.request(path, body);
       throw new MessengerError(`app ${path}: ${oneLine(e instanceof Error ? e.message : String(e))}`, 0);
     }
+    // Once the hub has answered, even a truncated body must not cause a second POST.
     let reply: HubReply;
     try {
-      reply = JSON.parse(raw);
+      reply = JSON.parse(await response.text());
     } catch {
       throw new MessengerError(`app ${path}: HTTP ${response.status} invalid JSON`, response.status);
     }
@@ -45,18 +45,25 @@ export class AppHub {
       const code = typeof reply?.error === "string" ? oneLine(reply.error) : "unknown error";
       throw new MessengerError(`app ${path}: HTTP ${response.status} ${code}`, response.status, code);
     }
-    return reply;
+    return { reply, status: response.status };
   }
 
   async send(projectId: string, threadId: number | undefined, text: string): Promise<Receipt> {
     const draft = { projectId, threadId, text: guardText(text), clientId: crypto.randomUUID() };
-    const reply = await this.request("messages", draft, true);
-    if (!reply?.message || !validIds(reply.message)) throw new MessengerError("app: invalid message receipt", 200);
-    return reply.message;
+    const { reply, status } = await this.request("messages", draft, true);
+    const message = reply?.message;
+    if (
+      !message ||
+      !validIds(message) ||
+      message.projectId !== projectId ||
+      (threadId !== undefined && message.threadId !== threadId)
+    )
+      throw new MessengerError("app: invalid message receipt", status);
+    return message;
   }
 
   async inbound(): Promise<OwnerMessage[]> {
-    const reply = await this.request("inbound");
+    const { reply, status } = await this.request("inbound");
     if (
       !Array.isArray(reply?.messages) ||
       !reply.messages.every(
@@ -64,12 +71,19 @@ export class AppHub {
           validIds(m) && typeof m.projectId === "string" && /^\S+$/.test(m.projectId) && typeof m.text === "string",
       )
     )
-      throw new MessengerError("app: invalid inbound messages", 200);
+      throw new MessengerError("app: invalid inbound messages", status);
     return reply.messages;
   }
 
   async ack(ids: number[]): Promise<void> {
-    await this.request("inbound/ack", { ids });
+    for (let i = 0; i < ids.length; i += ACK_LIMIT) {
+      const chunk = ids.slice(i, i + ACK_LIMIT);
+      const { reply, status } = await this.request("inbound/ack", { ids: chunk });
+      // Another reader may already have acknowledged some or all of these ids.
+      const acked = reply?.acked ?? Number.NaN;
+      if (!Number.isInteger(acked) || acked < 0 || acked > chunk.length)
+        throw new MessengerError("app: invalid acknowledgment count", status);
+    }
   }
 }
 
@@ -84,10 +98,14 @@ export const appInboundLoop = async (
   await print("INBOUND_READY app");
   for (;;) {
     try {
-      const messages = await hub.inbound();
-      for (const m of messages)
+      // Deduplicate only within this poll: a later poll may legitimately replay an unacknowledged id.
+      const printed = new Set<number>();
+      for (const m of await hub.inbound()) {
+        if (printed.has(m.id)) continue;
         await print(`INBOUND app ${m.projectId} ${m.threadId} ${m.id} owner ${JSON.stringify(m.text)}`);
-      if (messages.length) await hub.ack(messages.map((m) => m.id));
+        printed.add(m.id);
+      }
+      await hub.ack([...printed]);
     } catch (e) {
       if (!(e instanceof MessengerError)) throw e;
       if (!told.has(e.message)) await print(`WARN ${e.message}`.slice(0, 300));

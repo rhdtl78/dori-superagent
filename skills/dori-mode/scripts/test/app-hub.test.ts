@@ -223,6 +223,18 @@ test("malformed receipts never print SENT", async () => {
   expect(requests).toHaveLength(2);
 });
 
+test("a receipt for another project or thread is not reported as SENT or retried", async () => {
+  const wrong = [
+    { ...receipt, projectId: "COTHER" },
+    { ...receipt, threadId: 999 },
+  ];
+  serve(() => Response.json({ message: wrong[requests.length - 1] }));
+  const refused = { code: 1, out: "", err: "app: invalid message receipt" };
+  expect(await send("--text", "hello")).toEqual(refused);
+  expect(await send("--thread", "42", "--text", "reply")).toEqual(refused);
+  expect(requests).toHaveLength(2);
+});
+
 test("the lead client refuses to follow redirects", async () => {
   serve(() => Response.json({ error: "moved" }, { status: 307, headers: { location: "/other" } }));
   expect(await send("--text", "hello")).toEqual({ code: 1, out: "", err: "app messages: HTTP 307 moved" });
