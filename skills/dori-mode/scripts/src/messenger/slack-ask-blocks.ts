@@ -23,6 +23,8 @@ export type AskPlace = { readonly channel: string; readonly ts: string };
 /** Stored before the message is posted, so the id is taken once; `posted` is where Slack put the message. */
 export type AskRecord = AskSpec & {
   readonly threadTs?: string | undefined;
+  /** Where the question is asked; asks stored before it existed have none (`dori ask repair --to` names it). */
+  readonly channel?: string | undefined;
   readonly askedAt: string;
   readonly posted?: AskPlace;
 };
@@ -174,9 +176,13 @@ const controls = (spec: AskSpec): Block[] => {
 };
 
 /** The question alone, posted first: its controls are added once the message's place is recorded. */
-export const askPlaceholder = (spec: AskSpec): { readonly text: string; readonly blocks: readonly Block[] } => ({
+/** Metadata on the posted question: `dori ask repair` finds a question whose post answer was lost by its id. */
+export const ASK_EVENT = "dori_ask";
+
+export const askPlaceholder = (spec: AskSpec) => ({
   text: spec.question,
   blocks: headBlocks(spec),
+  metadata: { event_type: ASK_EVENT, event_payload: { ask_id: spec.id } },
 });
 
 export const askMessage = (spec: AskSpec): { readonly text: string; readonly blocks: readonly Block[] } => ({

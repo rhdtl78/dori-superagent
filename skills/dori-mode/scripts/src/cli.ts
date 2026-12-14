@@ -71,6 +71,7 @@ const USAGE = `dori <command> [options]
                                        answer an open question from another surface (e.g. a kiosk), or --cancel: the owner
                                        will not answer; inbound slack relays it like a click
   ask cancel <id>                      (the lead) cancel an open question and show it cancelled in Slack
+  ask repair <id> [--to CHANNEL]       finish a half-posted question: find it by its id, record it, add the controls
   presence <slack|discord>             keep the account shown as online until stopped
   transcribe <audio-file>              run hooks.transcribe and print the text
   inbound app [--loop MIN]             print owner messages from the local hub, then acknowledge them
