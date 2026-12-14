@@ -10,6 +10,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 // first chat.update writes as cancelled before it answers: a cancel that lands while the controls are on their way.
 // $DORI_TEST_HANG names Web API methods (comma-separated) that take the call but never answer until it is aborted.
 // conversations.history lists the chat.postMessage calls already logged for that channel, as message 500.1.
+// $DORI_TEST_POST_500 makes chat.postMessage answer 500 (Slack may or may not have posted).
 const log = process.env["DORI_TEST_FETCH_LOG"] ?? "";
 const refusal = process.env["DORI_TEST_REACTIONS_ERROR"];
 let limited = process.env["DORI_TEST_REACTIONS_429"] !== undefined;
@@ -81,11 +82,22 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       .split("\n")
       .map((l) => JSON.parse(l) as { method: string; body: Record<string, unknown> });
     const mine = posts.filter((p) => p.method === "chat.postMessage" && p.body["channel"] === body.channel);
-    return answer({
-      ok: true,
-      messages: mine.map((p) => ({ ts: "500.1", user: "U_DORI", metadata: p.body["metadata"] })),
-    });
+    const found = mine.map((p) => ({
+      ts: "500.1",
+      user: "U_DORI",
+      text: p.body["text"],
+      metadata: p.body["metadata"],
+    }));
+    // $DORI_TEST_HISTORY_PAGED: the channel's other messages fill the first page; the posts come on the second.
+    if (process.env["DORI_TEST_HISTORY_PAGED"] && body.cursor === undefined)
+      return answer({
+        ok: true,
+        messages: [{ ts: "490.1", user: "U_GUEST", text: "chatter" }],
+        response_metadata: { next_cursor: "p2" },
+      });
+    return answer({ ok: true, messages: found });
   }
+  if (method === "chat.postMessage" && process.env["DORI_TEST_POST_500"]) return new Response("{}", { status: 500 });
   if (method === "chat.postMessage") return answer({ ok: true, channel: body.channel, ts: "500.1" });
   const cancelFile = process.env["DORI_TEST_CANCEL_DURING_UPDATE"];
   if (method === "chat.update" && cancelFile && !existsSync(cancelFile))

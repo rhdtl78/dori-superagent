@@ -1,13 +1,14 @@
 /** dori ask: a question with Slack controls; `dori inbound slack --socket` hears the answer. */
 import { bodyOf } from "./cli-body.ts";
 import { type Command, die } from "./cli-context.ts";
-import { guardText, MessengerError } from "./messenger/http.ts";
+import { guardText, MessengerError, type RetryPolicy } from "./messenger/http.ts";
 import { slackClient } from "./cli-messenger.ts";
 import {
   ASK_EVENT,
   ASK_KINDS,
   type AskKind,
   type AskPlace,
+  type AskRecord,
   type AskSpec,
   askMessage,
   askPlaceholder,
@@ -26,8 +27,10 @@ const isKind = (kind: string): kind is AskKind => (ASK_KINDS as readonly string[
 
 // Every Slack call on the ask path ends in time: a hung answer must not leave the lead's process stuck.
 const ASK_CALL_MS = Number(process.env["DORI_ASK_SLACK_TIMEOUT_MS"] ?? 20_000);
-const timed = (slack: Slack, method: string, params: Record<string, unknown>) =>
-  slack.call(method, params, AbortSignal.timeout(ASK_CALL_MS));
+const timed = (slack: Slack, method: string, params: Record<string, unknown>, retry?: RetryPolicy) =>
+  slack.call(method, params, AbortSignal.timeout(ASK_CALL_MS), retry);
+// A post is never retried: a 5xx or a lost answer may come after Slack already posted it (`dori ask repair` decides).
+const ONCE: RetryPolicy = { attempts: 1, baseMs: 0, maxMs: 0 };
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** After the place is on disk: the thread ledger, then the controls. Without controls the ask is still answerable elsewhere. */
@@ -42,6 +45,9 @@ const finish = async (
   await new ThreadLedger(`${stateDir}/slack-threads.json`)
     .record(posted.channel, threadTs ?? posted.ts, posted.ts)
     .catch((e: unknown) => console.error(`dori ask: thread ledger: ${errorText(e)}`));
+  // An ask already answered or cancelled gets its settled message, never the controls again.
+  const settled = store.outcome(spec.id);
+  if (settled) return void (await timed(slack, "chat.update", { ...posted, ...settledMessage(spec, settled) }));
   await timed(slack, "chat.update", { ...posted, ...askMessage(spec) }).catch((e: unknown) =>
     die(
       `ask ${spec.id} was posted without its controls (${errorText(e)}); it can be answered in the app; dori ask repair ${spec.id}`,
@@ -63,23 +69,50 @@ const repair: Command = async ({ positionals, opt, config }) => {
   let posted = ask.posted;
   if (!posted) {
     const channel = ask.channel ?? opt("to") ?? die(`ask ${id} does not record its channel; give --to CHANNEL`);
-    const oldest = (Date.parse(ask.askedAt) / 1000 - 60).toFixed(6);
-    const params = { channel, oldest, include_all_metadata: true, limit: 200 };
-    const page = await timed(
-      slack,
-      ask.threadTs ? "conversations.replies" : "conversations.history",
-      ask.threadTs ? { ...params, ts: ask.threadTs } : params,
-    );
-    type Found = { ts: string; metadata?: { event_type?: string; event_payload?: { ask_id?: unknown } } };
-    const found = ((page["messages"] ?? []) as Found[]).find(
-      (m) => m.metadata?.event_type === ASK_EVENT && m.metadata.event_payload?.ask_id === id,
-    );
+    const found = await findQuestion(slack, ask, channel);
     if (!found) return die(`ask ${id} is not in Slack: nothing was posted; ask again with another --id`);
-    posted = { channel, ts: found.ts };
+    posted = { channel, ts: found };
     store.markPosted(id, posted);
   }
   await finish(slack, config.stateDir, store, ask, posted, ask.threadTs);
   console.log(`REPAIRED ${id} ${posted.ts}`);
+};
+
+type Listed = {
+  ts: string;
+  text?: string;
+  user?: string;
+  metadata?: { event_type?: string; event_payload?: { ask_id?: unknown } };
+};
+
+/**
+ * The question's ts in the channel (or its thread) since it was asked, every page read: by its ask id, or, for an ask
+ * posted before questions carried one, by the bot's own message with the question's text.
+ */
+const findQuestion = async (slack: Slack, ask: AskRecord, channel: string): Promise<string | undefined> => {
+  const bot = String((await timed(slack, "auth.test", {}))["user_id"] ?? "");
+  const oldest = (Date.parse(ask.askedAt) / 1000 - 60).toFixed(6);
+  const method = ask.threadTs ? "conversations.replies" : "conversations.history";
+  const byText: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const params = {
+      channel,
+      oldest,
+      include_all_metadata: true,
+      limit: 200,
+      ...(ask.threadTs ? { ts: ask.threadTs } : {}),
+      ...(cursor ? { cursor } : {}),
+    };
+    const page = await timed(slack, method, params);
+    for (const m of (page["messages"] ?? []) as Listed[]) {
+      if (m.metadata?.event_type === ASK_EVENT && m.metadata.event_payload?.ask_id === ask.id) return m.ts;
+      if (!m.metadata && m.user === bot && m.text === ask.question) byText.push(m.ts);
+    }
+    cursor = (page["response_metadata"] as { next_cursor?: string } | undefined)?.next_cursor || undefined;
+  } while (cursor);
+  // Only an unambiguous text match counts: two equal questions could be two asks.
+  return byText.length === 1 ? byText[0] : undefined;
 };
 
 /** The lead's cancel; run again after a failed chat.update, it repeats only the update. */
@@ -93,7 +126,7 @@ const cancel: Command = async ({ positionals, config }) => {
   if (!store.outcome(id)) store.settle(id, { cancelled: true, by: "lead", at: iso(realClock) });
   const outcome = store.outcome(id) ?? die(`ask ${id} has no outcome after cancelling`);
   if (!("cancelled" in outcome)) die(`${id} is already answered`);
-  await slack.call("chat.update", { ...posted, ...settledMessage(ask, outcome) });
+  await timed(slack, "chat.update", { ...posted, ...settledMessage(ask, outcome) });
   console.log(`CANCELLED ${id}`);
 };
 
@@ -177,14 +210,15 @@ const ask: Command = async (cli) => {
   // The question goes out without controls; they are added once its place is on disk, so no click can come first.
   let reply: Record<string, unknown>;
   try {
-    reply = await timed(slack, "chat.postMessage", {
-      channel,
-      ...askPlaceholder(spec),
-      ...(threadTs ? { thread_ts: threadTs } : {}),
-    });
+    reply = await timed(
+      slack,
+      "chat.postMessage",
+      { channel, ...askPlaceholder(spec), ...(threadTs ? { thread_ts: threadTs } : {}) },
+      ONCE,
+    );
   } catch (e) {
     // Slack refused it: nothing was posted. Otherwise (no answer in time) the question may be in Slack already.
-    if (e instanceof MessengerError && e.code) {
+    if (e instanceof MessengerError && e.status === 200 && e.code) {
       store.release(spec.id);
       throw e;
     }

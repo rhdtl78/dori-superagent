@@ -42,7 +42,6 @@ test("controls that never come leave the ask posted and answerable from another 
 test("repair of a question Slack never got says so and posts nothing", async () => {
   const refused = await run(ASK, HANG("chat.postMessage"));
   expect(refused.code).toBe(1);
-  const before = calls("chat.postMessage").length;
   const log = file("fetch.jsonl");
   const lines = readFileSync(log, "utf8")
     .split("\n")
@@ -53,6 +52,41 @@ test("repair of a question Slack never got says so and posts nothing", async () 
     1,
     "ask d1 is not in Slack: nothing was posted; ask again with another --id",
   ]);
-  expect(calls("chat.postMessage").length).toBeLessThan(before);
+  expect(calls("chat.postMessage")).toEqual([]);
   expect(calls("chat.update")).toEqual([]);
+});
+
+test("a 500 on the post is not retried and keeps the id; repair reads every page to find the question", async () => {
+  const failed = await run(ASK, { DORI_TEST_POST_500: "1" });
+  expect(failed.code).toBe(1);
+  expect(failed.err).toContain("dori ask repair d1");
+  expect(calls("chat.postMessage")).toHaveLength(1);
+  expect((await run(["ask", "repair", "d1"], { DORI_TEST_HISTORY_PAGED: "1" })).out).toBe("REPAIRED d1 500.1\n");
+  expect(calls("conversations.history").map((c) => c["cursor"])).toEqual([undefined, "p2"]);
+});
+
+test("an ask posted before questions carried their id is found by --to and the bot's own text", async () => {
+  await run(ASK, HANG("chat.postMessage"));
+  const log = file("fetch.jsonl");
+  const lines = readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as { method: string; body: Record<string, unknown> });
+  for (const l of lines) delete l.body["metadata"];
+  await Bun.write(log, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+  const ask = stored();
+  delete ask["channel"];
+  await Bun.write(file("asks/d1.json"), JSON.stringify(ask));
+  expect((await run(["ask", "repair", "d1"])).err).toContain("give --to CHANNEL");
+  expect((await run(["ask", "repair", "d1", "--to", "D1"])).out).toBe("REPAIRED d1 500.1\n");
+});
+
+test("repairing an ask settled meanwhile shows it settled and never brings the controls back", async () => {
+  await run(ASK, HANG("chat.postMessage"));
+  await Bun.write(
+    file("asks/d1.outcome.json"),
+    JSON.stringify({ cancelled: true, by: "lead", at: "2026-12-14T08:00:00.000Z" }),
+  );
+  expect((await run(["ask", "repair", "d1"])).out).toBe("REPAIRED d1 500.1\n");
+  expect(calls("chat.update").map((u) => u["text"])).toEqual(["Deploy now? (cancelled)"]);
 });

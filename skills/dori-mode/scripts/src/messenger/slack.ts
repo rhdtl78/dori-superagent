@@ -1,5 +1,5 @@
 import type { Clock } from "../run.ts";
-import { guardText, type Http, MessengerError, withBackoff } from "./http.ts";
+import { guardText, type Http, MessengerError, type RetryPolicy, withBackoff } from "./http.ts";
 import type { Block } from "./slack-mrkdwn.ts";
 import type { ThreadLedger } from "./thread-ledger.ts";
 
@@ -36,17 +36,27 @@ export class Slack {
     };
   }
 
-  async call(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  async call(
+    method: string,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+    retry?: RetryPolicy,
+  ): Promise<Record<string, unknown>> {
     const form = FORM_METHODS.has(method);
-    const res = await withBackoff(this.http, this.clock, {
-      method: "POST",
-      url: `${this.base}/${method}`,
-      ...(signal && { signal }),
-      headers: form
-        ? { ...this.headers(false), "Content-Type": "application/x-www-form-urlencoded; charset=utf-8" }
-        : this.headers(true),
-      body: form ? asForm(params) : JSON.stringify(params),
-    });
+    const res = await withBackoff(
+      this.http,
+      this.clock,
+      {
+        method: "POST",
+        url: `${this.base}/${method}`,
+        ...(signal && { signal }),
+        headers: form
+          ? { ...this.headers(false), "Content-Type": "application/x-www-form-urlencoded; charset=utf-8" }
+          : this.headers(true),
+        body: form ? asForm(params) : JSON.stringify(params),
+      },
+      retry,
+    );
     const body = JSON.parse(res.body || "{}") as Record<string, unknown>;
     if (res.status !== 200 || body["ok"] !== true)
       throw new MessengerError(
