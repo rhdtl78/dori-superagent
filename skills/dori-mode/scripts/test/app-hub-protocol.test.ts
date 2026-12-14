@@ -41,7 +41,7 @@ test("a truncated 409 body is a refusal, not a reason to POST again", async () =
     },
   });
   try {
-    const result = await cli("send", "--to", "CQA1", "--text", "hello");
+    const result = await cli("send", "--new", "--text", "hello");
     expect(requests).toEqual(["POST /lead/messages HTTP/1.1"]);
     expect(result).toEqual({ code: 1, out: "", err: "app messages: HTTP 409 invalid JSON" });
   } finally {
@@ -49,8 +49,8 @@ test("a truncated 409 body is a refusal, not a reason to POST again", async () =
   }
 });
 
-const message = { projectId: "CQA1", threadId: 42, id: 1, text: "first" };
-const line = (id: number) => `INBOUND app CQA1 42 ${id} owner "first"`;
+const message = { project: "p1", threadId: 42, id: 1, text: "first" };
+const line = (id: number) => `INBOUND app p1 42 ${id} owner "first"`;
 
 test("an oversized poll prints each id once and acknowledges in chunks of at most 100", async () => {
   const ids = Array.from({ length: 201 }, (_, i) => i + 1);

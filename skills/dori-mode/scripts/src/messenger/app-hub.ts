@@ -3,13 +3,39 @@ import { join } from "node:path";
 
 import { guardText, MessengerError } from "./http.ts";
 
-type Receipt = { id: number; threadId: number; projectId: string };
+/** A conversation's project as the lead names it: p<id>, or - for a project-less conversation. */
+export type ProjectRef = `p${number}` | "-";
+type Receipt = { id: number; threadId: number; project: ProjectRef };
 type OwnerMessage = Receipt & { text: string };
-type HubReply = { message?: Receipt; messages?: OwnerMessage[]; acked?: number; error?: string };
+export type Project = {
+  id: number;
+  name: string;
+  channel: string;
+  archived: boolean;
+  lastAt: string | null;
+  conversationCount: number;
+};
+type Moved = { conversation: number; project: ProjectRef; moved: boolean };
+type HubReply = {
+  message?: Receipt;
+  messages?: OwnerMessage[];
+  acked?: number;
+  projects?: Project[];
+  error?: string;
+} & Partial<Moved>;
 const ACK_LIMIT = 100;
 
-const validIds = (m: Receipt): boolean =>
-  Number.isSafeInteger(m?.id) && m.id > 0 && Number.isSafeInteger(m.threadId) && m.threadId > 0;
+const positive = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) > 0;
+export const projectRef = (id: number | null): ProjectRef => (id === null ? "-" : `p${id}`);
+const isRef = (s: unknown): s is ProjectRef => typeof s === "string" && /^(p[1-9]\d*|-)$/.test(s);
+const validIds = (m: Receipt): boolean => positive(m?.id) && positive(m.threadId) && isRef(m.project);
+const isProject = (p: Project): boolean =>
+  positive(p?.id) &&
+  typeof p.name === "string" &&
+  /^\S+$/.test(p.name) &&
+  typeof p.channel === "string" &&
+  typeof p.archived === "boolean" &&
+  Number.isInteger(p.conversationCount);
 const oneLine = (s: string): string => s.replace(/[\r\n]+/g, " ");
 
 /** The hub's lead API is local only. Never follow a redirect off the socket. */
@@ -48,29 +74,44 @@ export class AppHub {
     return { reply, status: response.status };
   }
 
-  async send(projectId: string, threadId: number | undefined, text: string): Promise<Receipt> {
-    const draft = { projectId, threadId, text: guardText(text), clientId: crypto.randomUUID() };
+  /** A reply in a conversation; the hub knows its project. */
+  async reply(threadId: number, text: string): Promise<Receipt> {
+    return this.post({ threadId }, (m) => m.threadId === threadId, text);
+  }
+
+  /** A conversation the lead opens: in a project, or project-less (the owner's DM) without one. */
+  async start(project: number | null, text: string): Promise<Receipt> {
+    const target = { new: true, ...(project === null ? {} : { project }) };
+    return this.post(target, (m) => m.project === projectRef(project), text);
+  }
+
+  private async post(target: object, landed: (m: Receipt) => boolean, text: string): Promise<Receipt> {
+    const draft = { ...target, text: guardText(text), clientId: crypto.randomUUID() };
     const { reply, status } = await this.request("messages", draft, true);
     const message = reply?.message;
-    if (
-      !message ||
-      !validIds(message) ||
-      message.projectId !== projectId ||
-      (threadId !== undefined && message.threadId !== threadId)
-    )
+    if (!message || !validIds(message) || !landed(message))
       throw new MessengerError("app: invalid message receipt", status);
     return message;
   }
 
+  async projects(): Promise<Project[]> {
+    const { reply, status } = await this.request("projects");
+    if (!Array.isArray(reply?.projects) || !reply.projects.every(isProject))
+      throw new MessengerError("app: invalid project list", status);
+    return reply.projects;
+  }
+
+  /** Moves a conversation into a project, or out of every project with null. Only the lead decides this. */
+  async attach(conversation: number, project: number | null): Promise<Moved> {
+    const { reply, status } = await this.request(`conversations/${conversation}/project`, { project });
+    if (reply?.project !== projectRef(project) || !positive(reply.conversation) || typeof reply.moved !== "boolean")
+      throw new MessengerError("app: invalid move receipt", status);
+    return { conversation: reply.conversation, project: reply.project, moved: reply.moved };
+  }
+
   async inbound(): Promise<OwnerMessage[]> {
     const { reply, status } = await this.request("inbound");
-    if (
-      !Array.isArray(reply?.messages) ||
-      !reply.messages.every(
-        (m) =>
-          validIds(m) && typeof m.projectId === "string" && /^\S+$/.test(m.projectId) && typeof m.text === "string",
-      )
-    )
+    if (!Array.isArray(reply?.messages) || !reply.messages.every((m) => validIds(m) && typeof m.text === "string"))
       throw new MessengerError("app: invalid inbound messages", status);
     return reply.messages;
   }
@@ -102,7 +143,7 @@ export const appInboundLoop = async (
       const printed = new Set<number>();
       for (const m of await hub.inbound()) {
         if (printed.has(m.id)) continue;
-        await print(`INBOUND app ${m.projectId} ${m.threadId} ${m.id} owner ${JSON.stringify(m.text)}`);
+        await print(`INBOUND app ${m.project} ${m.threadId} ${m.id} owner ${JSON.stringify(m.text)}`);
         printed.add(m.id);
       }
       await hub.ack([...printed]);
