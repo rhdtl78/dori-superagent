@@ -60,6 +60,7 @@ const app: Command = async ({ key, positionals, values, opt }) => {
   } else if (verb === "create") {
     const name = opt("name") || die("--name is required: the project's name (lowercase, digits, - and _)");
     // Without --client-id the key follows from the name, so rerunning the same command returns the same project.
+    if (values["client-id"] !== undefined && !opt("client-id")) die("--client-id is empty");
     const key = opt("client-id") || `create-${createHash("sha256").update(name).digest("hex").slice(0, 32)}`;
     const made = await hub.create(name, key);
     console.log(`${made.created ? "CREATED" : "EXISTS"} ${made.project} ${made.name}`);

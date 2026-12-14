@@ -205,3 +205,12 @@ test("a refusal or a receipt for another name prints no CREATED line; archive ne
   expect((await cli("app", "project", "archive", "ai-nas")).err).toBe("archive takes the project as p<id>");
   expect((await cli("app", "project", "create")).code).toBe(1);
 });
+
+test("archive prints ARCHIVED when the hub says archived; an empty --client-id posts nothing", async () => {
+  serve(() => Response.json({ project: "p4", name: "ai-nas", archived: true }));
+  expect(await cli("app", "project", "archive", "p4")).toEqual({ code: 0, out: "ARCHIVED p4", err: "" });
+  expect((await cli("app", "project", "create", "--name", "budget-app", "--client-id", "")).err).toBe(
+    "--client-id is empty",
+  );
+  expect(requests.map((r) => r.route)).toEqual(["POST /lead/projects/4/archive"]);
+});
