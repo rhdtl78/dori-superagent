@@ -21,7 +21,8 @@ export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_ATTACHMENTS_TOTAL = 25 * 1024 * 1024;
 const MAX_NAME = 120;
 const configured = Number(process.env["DORI_ASK_SLACK_UPLOAD_TIMEOUT_MS"]);
-const UPLOAD_MS = Number.isFinite(configured) && configured > 0 ? configured : 60_000;
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const UPLOAD_MS = Number.isFinite(configured) && configured > 0 ? Math.min(configured, MAX_TIMER_MS) : 60_000;
 
 /** What the ask record keeps; the bytes are stored beside it as `<id>.attach/<position>`. */
 export type AskAttachment = { readonly name: string; readonly mimetype: string; readonly size: number };
@@ -105,12 +106,18 @@ export const reserveAsk = (store: AskStore, ask: AskRecord, files: readonly AskF
   const attachments = storeFiles(dir, files);
   if (!attachments) return false;
   const record: AskRecord & { readonly attachments: readonly AskAttachment[] } = { ...ask, attachments };
-  let reserved = false;
+  let reserved: boolean;
   try {
     reserved = store.reserve(record);
-  } finally {
-    if (!reserved) rmSync(dir, { recursive: true, force: true });
+  } catch (e) {
+    // A fault after the record was linked in leaves a published ask: its files must stay.
+    const published = store.read(ask.id) as (AskRecord & { attachments?: unknown }) | undefined;
+    const ours =
+      published?.askedAt === ask.askedAt && JSON.stringify(published.attachments) === JSON.stringify(attachments);
+    if (!ours) rmSync(dir, { recursive: true, force: true });
+    throw e;
   }
+  if (!reserved) rmSync(dir, { recursive: true, force: true });
   return reserved;
 };
 
@@ -128,12 +135,20 @@ export const uploadAttachments = async (
   threadTs: string | undefined,
   files: readonly AskFile[],
 ): Promise<void> => {
-  for (const [i, f] of files.entries())
-    await slack
-      .upload(posted.channel, f.name, f.bytes, threadTs ?? posted.ts, undefined, AbortSignal.timeout(UPLOAD_MS))
-      .catch((e: unknown) =>
-        console.error(
-          `dori ask: ${id}: Slack upload of attachment ${i + 1} (${f.name}) failed: ${e instanceof Error ? e.message : String(e)}`,
-        ),
+  for (const [i, f] of files.entries()) {
+    try {
+      await slack.upload(
+        posted.channel,
+        f.name,
+        f.bytes,
+        threadTs ?? posted.ts,
+        undefined,
+        AbortSignal.timeout(UPLOAD_MS),
       );
+    } catch (e) {
+      console.error(
+        `dori ask: ${id}: Slack upload of attachment ${i + 1} (${f.name}) failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
 };

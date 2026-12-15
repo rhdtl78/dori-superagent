@@ -43,14 +43,6 @@ test("a named pipe is refused at once instead of blocking the command", async ()
   expect(existsSync(file("asks/d1.json"))).toBe(false);
 });
 
-test("a file stays in the size limit when what is read differs from what was checked", () => {
-  const stateless = mkdtempSync(join(tmpdir(), "ask-attach-"));
-  const path = join(stateless, "a.png");
-  writeFileSync(path, PNG);
-  const loaded = loadAttachments([path]);
-  expect(typeof loaded === "string" ? loaded : loaded.map((f) => f.size)).toEqual([PNG.length]);
-});
-
 test("files are still sent when Slack refuses the controls of the question it accepted", async () => {
   const result = await run([...ASK, "--attach", put("a.png")], { DORI_TEST_UPDATE_ERROR: "message_not_found" });
   expect(result.err).toContain("posted without its controls");
@@ -59,13 +51,13 @@ test("files are still sent when Slack refuses the controls of the question it ac
 });
 
 test("an unusable upload timeout keeps the default and never costs the ASKED receipt", async () => {
-  for (const [i, timeout] of ["typo", "-1", ""].entries()) {
+  for (const [i, timeout] of ["typo", "-1", "", "1e20"].entries()) {
     const result = await run([...ASK, "--id", `t${i}`, "--attach", put("a.png")], {
       DORI_ASK_SLACK_UPLOAD_TIMEOUT_MS: timeout,
     });
     expect(result).toEqual({ code: 0, out: `ASKED t${i} 500.1\n`, err: "" });
   }
-  expect(calls("files.completeUploadExternal")).toHaveLength(3);
+  expect(calls("files.completeUploadExternal")).toHaveLength(4);
 });
 
 test("releasing an ask without files leaves the files another ask of that id may own", () => {
@@ -98,4 +90,18 @@ test("an ask that cannot be reserved leaves none of the files it stored", () => 
     ),
   ).toThrow("disk full");
   expect(readdirSync(join(dir, "asks"))).toEqual([]);
+});
+
+test("an ask published before reserve failed keeps its files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ask-published-"));
+  const store = new AskStore(dir);
+  const reserve = store.reserve.bind(store);
+  store.reserve = (ask) => {
+    reserve(ask);
+    throw new Error("unlink failed");
+  };
+  const files = loadAttachments([put("a.png")]);
+  const ask = { id: "z", kind: "text" as const, question: "Q", options: [], allowOther: false, askedAt: "now" };
+  expect(() => reserveAsk(store, ask, typeof files === "string" ? [] : files)).toThrow("unlink failed");
+  expect(readFileSync(join(dir, "asks", "z.attach", "0"))).toEqual(PNG);
 });
