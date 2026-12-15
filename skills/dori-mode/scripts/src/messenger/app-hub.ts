@@ -1,7 +1,14 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { confirmedKey, type DeviceKey, type DeviceKeyId, deviceError, deviceKey } from "./app-device.ts";
+import {
+  confirmedKey,
+  type DeviceKey,
+  type DeviceKeyId,
+  deviceError,
+  deviceKey,
+  normalizeFingerprint,
+} from "./app-device.ts";
 import { guardText, MessengerError } from "./http.ts";
 import { isSlackTs } from "./slack.ts";
 
@@ -68,7 +75,11 @@ export class AppHub {
     } catch (e) {
       // A lost response may already have committed the send. Retry that exact draft, never an HTTP refusal.
       if (retry) return this.request(path, body);
-      throw new MessengerError(`app ${path}: ${oneLine(e instanceof Error ? e.message : String(e))}`, 0);
+      const reason = e instanceof Error && "code" in e && typeof e.code === "string" ? e.code : String(e);
+      throw new MessengerError(
+        `app ${path}: socket ${oneLine(this.unix)}: ${oneLine(reason)}; check that the hub is running and DORI_APP_HUB_SOCKET is correct`,
+        0,
+      );
     }
     // Once the hub has answered, even a truncated body must not cause a second POST.
     let reply: HubReply;
@@ -126,7 +137,8 @@ export class AppHub {
   }
 
   async approveDevice(id: DeviceKeyId, fingerprint: string): Promise<DeviceKey> {
-    const key = confirmedKey(await this.devices(), id, fingerprint);
+    const confirmation = normalizeFingerprint(fingerprint);
+    const key = confirmedKey(await this.devices(), id, confirmation);
     const { reply, status } = await this.request(`devices/${id}/approve`, {});
     if (reply?.keyId !== id || reply.status !== "active")
       throw new MessengerError("app: invalid device approval receipt", status);

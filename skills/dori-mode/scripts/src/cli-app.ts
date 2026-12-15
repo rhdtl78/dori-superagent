@@ -64,8 +64,8 @@ const device = async (hub: AppHub, args: readonly string[]): Promise<void> => {
   if (verb !== "approve" && verb !== "revoke") return die("app device supports ls, approve and revoke");
   if (!isDeviceKeyId(id)) return die("give a device keyId from dori app device ls");
   if (verb === "approve") {
-    if (args.length !== 5 || flag !== "--fingerprint" || !fingerprint?.trim())
-      return die("approve requires --fingerprint <words> confirmed by the owner");
+    if (args.length !== 5 || flag !== "--fingerprint" || !fingerprint || fingerprint === flag)
+      return die("approve requires exactly one --fingerprint <words> confirmed by the owner");
     const key = await hub.approveDevice(id, fingerprint);
     console.log(`APPROVED ${identity(key)}`);
   } else {

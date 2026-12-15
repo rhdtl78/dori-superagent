@@ -198,9 +198,11 @@ Both app commands use the hub's local Unix socket (`DORI_APP_HUB_SOCKET`, defaul
 ### `dori app device ls [--json]` / `dori app device approve <keyId> --fingerprint <words>` / `dori app device revoke <keyId>`
 Use the same local lead socket to manage keys for owner project creation.
 
-1. The new device displays its locally computed fingerprint. Have the owner confirm that fingerprint and the tailnet node name in the lead conversation.
+**Prerequisite:** Enroll with a proof-v1 client that displays the fingerprint computed on the new device, such as the desktop app's enrollment screen. If the device cannot show its own fingerprint, **stop**. The live device enrollment flow has not yet been verified.
+
+1. Have the owner confirm the fingerprint shown on that device and the tailnet node name in the lead conversation.
 2. Run `dori app device ls`. Each line shows the key ID, node, fingerprint, quoted label, status (`pending`, `active` or `revoked`), then creation, approval, revocation and last-use times (`-` if absent). `--json` prints the key array. Find the pending key matching **both** the node and the fingerprint.
-3. Run `dori app device approve <keyId> --fingerprint "<words>"` with the fingerprint **from the owner**, not copied from the list. Only case, whitespace and hyphens are ignored. A mismatch, unknown key or non-pending state stops approval without a POST. Check the `APPROVED` line for the key ID, node, fingerprint and label.
+3. Run `dori app device approve <keyId> --fingerprint "<words>"` with the fingerprint **from the owner**, not copied from the list. Supply all 20 ASCII hex digits. Only ASCII letter case, ASCII whitespace and hyphens are ignored. A mismatch, unknown key or non-pending state stops approval without a POST. Check the `APPROVED` line for the key ID, node, fingerprint and label.
 
 `dori app device revoke <keyId>` permanently revokes a pending or active key. For rotation, approve the replacement before revoking the old key. A node can have two active keys (HTTP 429 at the limit). On HTTP 404 (unknown key) or 409 (wrong state), list again and check the ID and status.
 

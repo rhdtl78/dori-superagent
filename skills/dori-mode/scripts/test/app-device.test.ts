@@ -75,6 +75,16 @@ const device = (...args: string[]) =>
     { timeoutMs: 5000 },
   );
 
+test("device ls names the missing lead socket rather than suggesting a URL or port", async () => {
+  unix = join(state.dir, "missing.sock");
+  const result = await device("ls");
+  expect(result.code).toBe(1);
+  expect(result.out).toBe("");
+  expect(result.err).toContain(`${unix}: ENOENT`);
+  expect(result.err).toContain("DORI_APP_HUB_SOCKET");
+  expect(result.err).not.toMatch(/url or port/i);
+});
+
 test("device ls prints one line per key with creation, approval, revocation and last use in order", async () => {
   expect(await device("ls")).toEqual({
     code: 0,
@@ -103,14 +113,53 @@ test("approve checks the selected key ignoring case, spaces and hyphens, then id
   expect(routes).toEqual([list, approve]);
 });
 
-test("approve requires the owner's fingerprint before contacting the hub", async () => {
-  const result = await device("approve", keyId);
+test.each([
+  { args: [] },
+  { args: ["--fingerprint"] },
+  { args: ["--fingerprint", ""] },
+  { args: ["--fingerprint", "   "] },
+  { args: ["--fingerprint", "--fingerprint"] },
+  { args: ["--fingerprint", fingerprint, "--fingerprint", fingerprint] },
+])("approve requires one nonempty fingerprint before contacting the hub: %j", async ({ args }) => {
+  const result = await device("approve", keyId, ...args);
   expect(result.code).toBe(1);
   expect(result.err).toContain("--fingerprint");
   expect(routes).toEqual([]);
 });
 
-test.each([old.fingerprint, `${fingerprint}.`, fingerprint.slice(0, -1)])(
+test.each([
+  keyId.slice(1),
+  `${keyId}A`,
+  keyId.replace("_", "/"),
+  keyId.replace("_-", ".."),
+  keyId.replace("_", " "),
+  keyId.replace("_", "+"),
+])("revoke refuses invalid key ID %j before any request", async (id) => {
+  const result = await device("revoke", id);
+  expect(routes).toEqual([]);
+  expect(result.code).toBe(1);
+  expect(result.err).toContain("keyId");
+});
+
+test.each([
+  fingerprint.replace("F-F", "\uFB00"),
+  fingerprint.replace("A", "Ａ"),
+  fingerprint.replace("A", "A\u0301"),
+  fingerprint.replace("A", "ı"),
+  fingerprint.replace("A", "İ"),
+  fingerprint.replace("-", "\u200B"),
+  fingerprint.replace("-", "\u00A0"),
+  fingerprint.replace("-", "\uFEFF"),
+  `${fingerprint}.`,
+  fingerprint.slice(0, -1),
+])("invalid fingerprint %j is a usage error before any request", async (words) => {
+  const result = await device("approve", keyId, "--fingerprint", words);
+  expect(routes).toEqual([]);
+  expect(result.code).toBe(1);
+  expect(result.err).toContain("--fingerprint");
+});
+
+test.each([old.fingerprint, fingerprint.replace("2", "3")])(
   "a mismatched fingerprint %s never sends approval",
   async (words) => {
     const result = await device("approve", keyId, "--fingerprint", words);

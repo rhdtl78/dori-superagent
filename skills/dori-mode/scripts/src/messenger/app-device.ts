@@ -9,7 +9,17 @@ const line = (value: unknown): value is string =>
 const nullable = (value: unknown): value is string | null => value === null || line(value);
 const record = (row: unknown): row is Record<string, unknown> =>
   typeof row === "object" && row !== null && !Array.isArray(row);
-const normalized = (fingerprint: string) => fingerprint.replace(/[\s-]/g, "").toUpperCase();
+
+// Unicode case folding can turn a single ligature into two hex digits.
+export const normalizeFingerprint = (words: string): string => {
+  const hex = words.replace(/[ \t\n\r\f\v-]/g, "");
+  if (!/^[0-9A-Fa-f]{20}$/.test(hex))
+    throw new MessengerError(
+      "--fingerprint requires 20 ASCII hex digits, with optional ASCII whitespace or hyphens",
+      400,
+    );
+  return hex.replace(/[a-f]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 32));
+};
 
 /** Return only public metadata, even if the hub adds fields to its key records. */
 export const deviceKey = (row: unknown) => {
@@ -50,7 +60,7 @@ export const confirmedKey = (keys: readonly DeviceKey[], id: DeviceKeyId, finger
   const key = keys.find((k) => k.keyId === id);
   if (!key) throw new MessengerError("unknown device key; see dori app device ls", 404);
   if (key.status !== "pending") throw new MessengerError(`device key is ${key.status}, not pending`, 409);
-  if (normalized(key.fingerprint) !== normalized(fingerprint))
+  if (normalizeFingerprint(key.fingerprint) !== fingerprint)
     throw new MessengerError("device fingerprint mismatch; confirm it with the owner", 400);
   return key;
 };
