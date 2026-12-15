@@ -1,4 +1,4 @@
-import type { SessionRef, TerminalKind } from "../../../../src/runtime/types.ts";
+import { refMachine, type SessionRef, type TerminalKind } from "../../../../src/runtime/types.ts";
 import type { ChosenRuntimes, Runner } from "./run.ts";
 import { descendants, PS_ARGV, type Proc, parseProcs } from "./session-id.ts";
 
@@ -36,6 +36,8 @@ const notOwnedHere = async (run: Runner, ref: SessionRef, root: number): Promise
  * that they are re-parented to init and nothing else ties them to the lane.
  */
 export const laneProcesses = async (rts: ChosenRuntimes, run: Runner, ref: SessionRef): Promise<Snapshot> => {
+  const machine = refMachine(ref);
+  if (machine !== undefined) return `the lane ran on ${machine}, whose processes this host cannot read`;
   const root = await rts
     .for(ref)
     .probe(ref)

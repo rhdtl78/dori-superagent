@@ -6,11 +6,13 @@ import { join } from "node:path";
 import { formatRef, parseMeshRef } from "../../../../src/runtime/types.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
 import { adoptLane } from "../src/launch-adopt.ts";
+import { laneProcesses } from "../src/lane-processes.ts";
+import { launchStatus } from "../src/launch-finished.ts";
 import { LaunchError, launchLane } from "../src/launch.ts";
 import type { Lane } from "../src/registry.ts";
 import type { Runner } from "../src/run.ts";
 import { runtimesOf } from "../src/run.ts";
-import { listSessions } from "../src/sessions.ts";
+import { agentStatus, listSessions } from "../src/sessions.ts";
 import { depsFor, fakeClock, fakeRunner, hcSent, newWorld, withState, type World } from "./fakes.ts";
 import { hcTerm } from "./hc-runner.ts";
 
@@ -64,6 +66,21 @@ test("a lane launched --on a machine opens its terminal there, records the machi
   expect(run[run.indexOf("--cwd") + 1]).toBe("/Users/kether/projects/app");
   expect(run.slice(run.indexOf("--") + 1)).toEqual(["env", "/bin/zsh"]);
   expect(hcSent(world)[0]).toContain('env PATH="$HOME/.bun/bin:$PATH" omo');
+  expect(hcSent(world)[0]).toContain("/remote-files/worklab-mbp/t1/brief.md");
+  expect(hcSent(world)[0]).not.toContain(brief);
+});
+
+test("a brief that cannot be sent to the machine closes the terminal just opened and starts nothing", async () => {
+  const d = deps();
+  const failing: Runner = async (argv, opts) =>
+    argv[2] === "put" ? { code: 1, out: "", err: "no space" } : d.run(argv, opts);
+
+  await expect(launchLane({ ...d, run: failing }, { ...input(), machine: "worklab-mbp" })).rejects.toBeInstanceOf(
+    LaunchError,
+  );
+  expect(world.terminals).toEqual({});
+  expect(hcSent(world)).toEqual([]);
+  expect(await d.registry.read("remote-lane")).toBeNull();
 });
 
 test("a remote lane's footer runs dori on the lead and reports to the lead's mesh address", async () => {
@@ -107,6 +124,24 @@ test("a lane already running on another machine is adopted with its machine reco
   const lane = await d.registry.read("adopted-remote");
   expect(lane?.sessionRef).toEqual({ runtime: "hc", id: "worklab-mbp/t9" });
   expect(lane?.machine).toBe("worklab-mbp");
+});
+
+test("an agent running on another machine reads as working, never gone", async () => {
+  world.terminals = { "worklab-mbp/t2": hcTerm({ status: { state: "working", app: "omo" } }) };
+  const rts = runtimesOf(deps());
+  const ref = { runtime: "hc", id: "worklab-mbp/t2" } as const;
+
+  expect(await agentStatus(rts, ref)).toBe("working");
+  expect(await launchStatus(rts, ref)).toEqual({ status: "working" });
+  expect(await launchStatus(rts, { ...ref, id: "worklab-mbp/t9" })).toEqual({ status: "gone" });
+});
+
+test("the processes of a lane on another machine are never read from this host's table", async () => {
+  const d = deps();
+  const ref = { runtime: "hc", id: "worklab-mbp/t2" } as const;
+
+  expect(await laneProcesses(runtimesOf(d), d.run, ref)).toContain("worklab-mbp");
+  expect(world.calls.some((c) => c[0] === "ps")).toBe(false);
 });
 
 test("sessions on another machine are listed only when a lane owns them", async () => {

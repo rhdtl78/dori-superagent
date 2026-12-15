@@ -19,6 +19,7 @@ import {
   remoteLeadSend,
   remoteStartCommand,
   remoteTarget,
+  sendBrief,
 } from "./launch-remote.ts";
 import { closedMeanwhile } from "./sessions.ts";
 
@@ -157,6 +158,7 @@ const startLane = async (
     throw new LaunchError(`session create failed: ${e instanceof Error ? e.message : String(e)}`);
   }
   const pane = ref.id;
+  const briefPath = remote ? await sendBrief(deps.run, rts.lane, ref, input.brief) : input.brief;
   // Registered before the agent starts: dori report refuses an unknown key, so a fast lane's first report would be lost.
   const lane: Lane = { ...draft, ...sessionFields(ref) };
   await deps.registry.write(lane);
@@ -169,7 +171,7 @@ const startLane = async (
     state: "running",
     text: `lane launched in ${pane}`,
   });
-  const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${input.brief} in full. You are the ${input.key} lane; report as the brief's footer says.`;
+  const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${briefPath} in full. You are the ${input.key} lane; report as the brief's footer says.`;
   const typed = fill(deps.config.agentCommand, { model, prompt }).map(quoteForPane).join(" ");
   try {
     await rts.for(ref).start(ref, hosted ? prompt : remote ? remoteStartCommand(remote, typed) : typed);

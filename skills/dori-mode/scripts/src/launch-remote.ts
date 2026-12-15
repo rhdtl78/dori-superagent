@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 
+import type { SessionRuntime, SessionRef } from "../../../../src/runtime/types.ts";
 import { configPath, type DoriConfig } from "./config.ts";
 import { LaunchError } from "./launch-error.ts";
 import { shellQuote } from "./launch-footer.ts";
@@ -65,6 +66,25 @@ export const remoteLeadSend = (target: RemoteTarget): readonly string[] => [
 
 export const remoteStartCommand = (target: RemoteTarget, command: string): string =>
   target.config.pathDirs.length ? `env PATH="${target.config.pathDirs.join(":")}:$PATH" ${command}` : command;
+
+/**
+ * The brief a lane reads is a file, and a file on this host is not on the machine: it is sent beside the lane's terminal
+ * and the path it landed at is what the lane's prompt names. A brief that cannot be sent closes the terminal just opened.
+ */
+export const sendBrief = async (
+  run: Runner,
+  runtime: SessionRuntime,
+  ref: SessionRef,
+  briefFile: string,
+): Promise<string> => {
+  const r = await run(["hc", "--json", "put", ref.id, briefFile]);
+  const path = r.code === 0 ? (JSON.parse(r.out) as { path?: unknown }).path : undefined;
+  if (typeof path === "string") return path;
+  await runtime.close(ref).catch(() => undefined);
+  throw new LaunchError(
+    `the brief could not be sent to ${ref.id} (nothing was started): ${(r.err || r.out).slice(0, 200)}`,
+  );
+};
 
 export const refuseUnready = async (
   run: Runner,

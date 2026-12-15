@@ -73,7 +73,7 @@ export const ALIVE_STATUSES: ReadonlySet<string> = new Set(["idle", "working", "
  */
 export const agentStatus = async (rts: Runtimes, ref: SessionRef): Promise<string | undefined> => {
   const rt = rts.for(ref);
-  const listed = (await rt.list()).find((s) => s.ref.id === ref.id)?.status;
+  const listed = (await rt.list({ remote: refMachine(ref) !== undefined })).find((s) => s.ref.id === ref.id)?.status;
   const status = listed ?? (AGENT_SESSION_KINDS.has(ref.runtime) ? (await rt.probe(ref)).status : undefined);
   return status === "shell" || status === "gone" ? undefined : status;
 };

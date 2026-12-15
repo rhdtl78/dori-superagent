@@ -1,6 +1,6 @@
 import type { Runtimes } from "../../../../src/runtime/registry.ts";
 import { isKind } from "../../../../src/runtime/hc/exec.ts";
-import type { SessionRef } from "../../../../src/runtime/types.ts";
+import { refMachine, type SessionRef } from "../../../../src/runtime/types.ts";
 import { finished } from "./boot-monitors.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { Reports } from "./reports.ts";
@@ -33,7 +33,7 @@ export const launchScreen = async (
  */
 export const launchStatus = async (rts: Runtimes, ref: SessionRef): Promise<{ status?: string; error?: string }> => {
   try {
-    const found = (await rts.for(ref).list()).find((s) => s.ref.id === ref.id);
+    const found = (await rts.for(ref).list({ remote: refMachine(ref) !== undefined })).find((s) => s.ref.id === ref.id);
     if (!found) return { status: "gone" };
     if (found.status !== undefined) return { status: found.status };
     const probed = (await rts.for(ref).probe(ref)).status;

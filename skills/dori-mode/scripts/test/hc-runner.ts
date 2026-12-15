@@ -72,6 +72,7 @@ export const hcAnswer = (w: HcWorld, argv: readonly string[]): Ran => {
   const t = w.terminals[id];
   if (!t) return fail("not_found", `no terminal "${id}"`);
   if (verb === "get") return ok({ address: id, ...t });
+  if (verb === "put") return ok({ bytes: 1, path: `/remote-files/${id}/${(args[2] ?? "").split("/").at(-1)}` });
   if (verb === "read") return ok({ text: t.screen ?? "" });
   if (verb === "keys") return ok({ status: t.status?.state ?? null, turn: t.turn });
   if (verb === "kill") return ok({ address: id, ...Object.assign(t, { state: "finished" }) });
