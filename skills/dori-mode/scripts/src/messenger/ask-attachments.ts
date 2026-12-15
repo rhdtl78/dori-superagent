@@ -111,9 +111,14 @@ export const reserveAsk = (store: AskStore, ask: AskRecord, files: readonly AskF
     reserved = store.reserve(record);
   } catch (e) {
     // A fault after the record was linked in leaves a published ask: its files must stay.
-    const published = store.read(ask.id) as (AskRecord & { attachments?: unknown }) | undefined;
-    const ours =
-      published?.askedAt === ask.askedAt && JSON.stringify(published.attachments) === JSON.stringify(attachments);
+    let ours = false;
+    try {
+      const published = store.read(ask.id) as (AskRecord & { attachments?: unknown }) | undefined;
+      ours =
+        published?.askedAt === ask.askedAt && JSON.stringify(published.attachments) === JSON.stringify(attachments);
+    } catch {
+      // The store cannot even be read: treat the ask as not published, so the failed attempt leaves nothing behind to block a retry.
+    }
     if (!ours) rmSync(dir, { recursive: true, force: true });
     throw e;
   }

@@ -105,3 +105,18 @@ test("an ask published before reserve failed keeps its files", () => {
   expect(() => reserveAsk(store, ask, typeof files === "string" ? [] : files)).toThrow("unlink failed");
   expect(readFileSync(join(dir, "asks", "z.attach", "0"))).toEqual(PNG);
 });
+
+test("a store that cannot be read after a failed reserve still leaves nothing behind", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ask-unreadable-"));
+  const store = new AskStore(dir);
+  store.reserve = () => {
+    throw new Error("EIO");
+  };
+  store.read = () => {
+    throw new Error("EACCES");
+  };
+  const files = loadAttachments([put("a.png")]);
+  const ask = { id: "u", kind: "text" as const, question: "Q", options: [], allowOther: false, askedAt: "now" };
+  expect(() => reserveAsk(store, ask, typeof files === "string" ? [] : files)).toThrow("EIO");
+  expect(readdirSync(join(dir, "asks"))).toEqual([]);
+});
