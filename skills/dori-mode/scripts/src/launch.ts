@@ -148,7 +148,8 @@ const startLane = async (
   try {
     hosted = AGENT_SESSION_KINDS.has(rts.lane.kind);
     // #197: the state dir may come from the config file, so the lane gets it absolute (DORI_CONFIG: laneLaunchEnv).
-    // A lane on another machine gets no env: its dori commands run on this host (remoteCli), so no token path or secret travels.
+    // A lane on another machine gets no env: its dori commands run on this host (remoteCli), whose footer names this host's
+    // token-file path (never a token) for the lead-side process to read.
     const env = hosted || remote ? {} : { ...laneEnv(), DORI_STATE_DIR: resolve(deps.config.stateDir) };
     const placed = remote ? { machine: remote.machine, shell: remote.config.shell } : {};
     const spec = { name: input.key, role: "lane", container: "tab", cwd, env, model, ...placed } as const;

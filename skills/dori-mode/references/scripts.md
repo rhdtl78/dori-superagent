@@ -83,9 +83,9 @@ The lane never gets the Slack token itself: on hc every env value is a command-l
 |---|---|
 | `omo`, `git`, `hc` on `PATH` (plus each `--needs` tool: `gh`, `glab`, `gcloud`) | install them, or add their directory to `machines.<name>.pathDirs` |
 | omo login (`~/.omo/agent/auth.json` exists) | run omo there once and sign in with that machine's own subscription |
-| git `user.name` and `user.email`, and push credentials (a credential helper or an ssh key) | set them there; the footer's `repoIdentities` still apply per commit |
+| git `user.name` and `user.email`, and push credentials (a credential helper or an ssh private key; a `.pub` file alone does not count) | set them there; the footer's `repoIdentities` still apply per commit |
 | the lane's `cwd` | clone the repository at the mapped path |
-| the lead terminal `<leadMachine>/<leadPane>` visible in the machine's `hc ls`, and `hc exec --on <leadMachine>` able to run this CLI | join the machines in one mesh |
+| the lead terminal `<leadMachine>/<leadPane>` (that exact address) visible in the machine's `hc ls`, and `hc exec --on <leadMachine>` able to run this CLI | join the machines in one mesh |
 
 No dori CLI, state directory or token is needed there: the footer names `hc exec --on <leadMachine> ... bun <cli.ts>` as the dori command, so the registry, journals and Slack token files stay on this host, and the lane reports with `hc send <leadMachine>/<leadPane>`. The lane gets no environment variables. Heavy builds and tests are the reason to use it: the lane's processes run on that machine, so `dori guard` does not judge them (the machine's own load is its own).
 

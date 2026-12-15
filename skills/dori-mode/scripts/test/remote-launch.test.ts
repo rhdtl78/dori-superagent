@@ -12,6 +12,7 @@ import { LaunchError, launchLane } from "../src/launch.ts";
 import type { Lane } from "../src/registry.ts";
 import type { Runner } from "../src/run.ts";
 import { runtimesOf } from "../src/run.ts";
+import { resolveSession } from "../src/session-id.ts";
 import { agentStatus, listSessions } from "../src/sessions.ts";
 import { depsFor, fakeClock, fakeRunner, hcSent, newWorld, withState, type World } from "./fakes.ts";
 import { hcTerm } from "./hc-runner.ts";
@@ -142,6 +143,32 @@ test("the processes of a lane on another machine are never read from this host's
 
   expect(await laneProcesses(runtimesOf(d), d.run, ref)).toContain("worklab-mbp");
   expect(world.calls.some((c) => c[0] === "ps")).toBe(false);
+});
+
+test("a terminal on another machine is never matched to an omo session through this host's process table", async () => {
+  world.terminals = { "worklab-mbp/t7": hcTerm({ pid: 900 }) };
+  const d = deps();
+  const table = [
+    { pid: 900, ppid: 1, cmd: "-bash" },
+    { pid: 901, ppid: 900, cmd: "omo --session local-lane-session" },
+  ];
+  const ref = { runtime: "hc", id: "worklab-mbp/t7" } as const;
+
+  const hit = await resolveSession(ref, "/repo", table, { run: d.run, sessionsDir: state.dir, rts: runtimesOf(d) });
+  expect(hit).toEqual({ id: "", via: "none" });
+});
+
+test("the brief sent to the machine carries no Slack token", async () => {
+  const before = process.env["DORI_SLACK_TOKEN"];
+  process.env["DORI_SLACK_TOKEN"] = "xoxb-canary-secret-value";
+  try {
+    await launchLane(deps(), { ...input(), machine: "worklab-mbp" });
+  } finally {
+    if (before === undefined) delete process.env["DORI_SLACK_TOKEN"];
+    else process.env["DORI_SLACK_TOKEN"] = before;
+  }
+
+  expect(await Bun.file(brief).text()).not.toContain("xoxb-canary-secret-value");
 });
 
 test("sessions on another machine are listed only when a lane owns them", async () => {

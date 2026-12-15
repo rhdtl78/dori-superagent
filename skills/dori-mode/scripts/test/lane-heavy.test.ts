@@ -82,8 +82,9 @@ test("a lane whose tree keeps more than N cores busy for M seconds is reported o
   const third = await tick(d, s, T0 + 2 * TICK_MS);
   expect(third[0]).toBe("HOST_GUARD LANE_HEAVY heavy-lane cargo build --release --workspace (5.0 cores for 120 s)");
   expect(third[1]).toMatch(/^HOST_GUARD LANE_NUDGE heavy-lane (delivered|unconfirmed|failed)$/);
-  expect(hcSent(world).some((text) => text.includes("worklab-mbp") && text.includes("Nothing was stopped"))).toBe(true);
+  expect(hcSent(world).some((text) => text.includes("worklab-mbp"))).toBe(true);
   expect(await tick(d, s, T0 + 3 * TICK_MS)).toEqual([]);
+  expect(world.calls.some((c) => c.includes("kill"))).toBe(false);
 });
 
 test("a burst shorter than M seconds, or a quiet lane, reports nothing", async () => {
@@ -96,6 +97,20 @@ test("a burst shorter than M seconds, or a quiet lane, reports nothing", async (
   expect(world.calls.some((c) => c[0] === "kill")).toBe(false);
 });
 
+test("a lane that cannot be read for a tick starts its heavy spell over, so two separate bursts are never one", async () => {
+  const d = deps();
+  await d.registry.write(lane("flaky-lane", "t5"));
+  const s = newLaneHeavyState();
+  tables.push(table(10), table(310), table(310), table(610));
+
+  expect(await tick(d, s, T0)).toEqual([]);
+  expect(await tick(d, s, T0 + TICK_MS)).toEqual([]);
+  delete world.terminals["t5"];
+  expect(await tick(d, s, T0 + 2 * TICK_MS)).toEqual([]);
+  world.terminals["t5"] = hcTerm({ pid: 900 });
+  expect(await tick(d, s, T0 + 3 * TICK_MS)).toEqual([]);
+});
+
 test("CPU of processes outside the lane's tree is not charged to it", async () => {
   const d = deps();
   await d.registry.write(lane("busy-neighbour", "t5"));
@@ -105,7 +120,8 @@ test("CPU of processes outside the lane's tree is not charged to it", async () =
   for (let i = 0; i < 4; i++) expect(await tick(d, s, T0 + i * TICK_MS)).toEqual([]);
 });
 
-test("a lane on another machine is not judged by this host's processes", async () => {
+test("a lane on another machine is not judged by this host's processes, even when its pid matches a busy local tree", async () => {
+  world.terminals = { "worklab-mbp/t7": hcTerm({ pid: 900 }) };
   const d = deps();
   await d.registry.write(lane("far-lane", "worklab-mbp/t7", { machine: "worklab-mbp" }));
   const s = newLaneHeavyState();

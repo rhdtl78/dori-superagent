@@ -62,7 +62,11 @@ export const laneHeavyTick = async (
         (p) => p.rootPid,
         () => undefined,
       );
-    if (root === undefined) continue;
+    if (root === undefined) {
+      state.since.delete(lane.key);
+      state.reported.delete(lane.key);
+      continue;
+    }
     const used = [...table.filter((p) => p.pid === root), ...descendants(table, root)].map((p) => ({
       cmd: p.cmd,
       cpu: Math.max(0, p.cpuSeconds - (prev.cpu.get(p.pid) ?? 0)),
