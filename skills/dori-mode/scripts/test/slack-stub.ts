@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 // first chat.update writes as cancelled before it answers: a cancel that lands while the controls are on their way.
 // $DORI_TEST_HANG names Web API methods (comma-separated) that take the call but never answer until it is aborted.
 // conversations.history lists the chat.postMessage calls already logged for that channel, as message 500.1.
-// $DORI_TEST_POST_500 makes chat.postMessage answer 500 (Slack may or may not have posted).
+// $DORI_TEST_POST_500 accepts the post into history before responding with HTTP 500.
 const log = process.env["DORI_TEST_FETCH_LOG"] ?? "";
 const refusal = process.env["DORI_TEST_REACTIONS_ERROR"];
 let limited = process.env["DORI_TEST_REACTIONS_429"] !== undefined;
@@ -60,9 +60,9 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (method === "bots.info") return answer({ ok: true, bot: { app_id: "A_DORI" } });
   if (method === "apps.connections.open") return answer({ ok: true, url: socketUrl() });
   const threadHistory =
-    method === "conversations.replies" && body.include_all_metadata === "true" && body.limit === "200";
+    method === "conversations.replies" && body.include_all_metadata === "true" && body.oldest !== undefined;
   if (method === "conversations.replies" && !threadHistory) {
-    if (body.include_all_metadata === "true" && body.limit === "1") {
+    if (body.include_all_metadata === "true") {
       const error = process.env["DORI_TEST_ROOT_ERROR"];
       if (error) return answer({ ok: false, error });
       const metadata = process.env["DORI_TEST_HUB_ROOT"] ? { event_type: "dori_app_message" } : undefined;

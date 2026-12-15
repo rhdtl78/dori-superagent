@@ -23,7 +23,8 @@ export type AskPlace = { readonly channel: string; readonly ts: string };
 /** `posted` decides which inbound relays the outcome; an app ask may also have a Slack copy. */
 export type AskRecord = AskSpec & {
   readonly app?: { readonly threadId: number };
-  readonly copyPending?: true;
+  readonly copyPending?: true | "unconfirmed";
+  readonly settledCopy?: AskPlace;
   readonly threadTs?: string | undefined;
   /** Where the question is asked; asks stored before it existed have none (`dori ask repair --to` names it). */
   readonly channel?: string | undefined;

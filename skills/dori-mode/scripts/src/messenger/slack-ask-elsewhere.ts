@@ -60,12 +60,13 @@ export const answerElsewhere = (
 
 type AppRelay = Pick<AskDeps, "store" | "clock"> & { print: (line: string) => Promise<void> };
 
-/** The kernel drops the app writer's claim on failure or exit. Only a completed write leaves a durable receipt. */
+/** App relay is at-least-once: a crash after stdout but before the receipt replays the same ask id on restart.
+ * The lead reads its settled outcome and applies that decision once, even when it sees the notice twice. */
 export const relayAnswersElsewhere = (deps: Omit<AskDeps, "ownerId"> | AppRelay) => async (): Promise<void> => {
   const appInbound = !("slack" in deps);
   for (const id of deps.store.unrelayed()) {
     const ask = deps.store.read(id);
-    if (!ask?.posted || ask.copyPending || (ask.posted.channel === "app") !== appInbound) continue;
+    if (!ask?.posted || ask.copyPending === true || (ask.posted.channel === "app") !== appInbound) continue;
     const outcome = deps.store.outcome(id);
     if (!outcome) continue;
     if (outcome.via === undefined) {
@@ -78,7 +79,7 @@ export const relayAnswersElsewhere = (deps: Omit<AskDeps, "ownerId"> | AppRelay)
         : askCancelledLine(ask, ask.posted, outcome.via);
     if (appInbound) {
       await deps.store.withLock(id, async () => {
-        if (deps.store.relayed(id)) return;
+        if (deps.store.relayed(id) || deps.store.read(id)?.posted?.channel !== "app") return;
         await deps.print(line);
         deps.store.markRelayed(id, iso(deps.clock));
       });

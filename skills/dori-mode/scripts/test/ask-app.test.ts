@@ -174,6 +174,31 @@ test("an unconfirmed copy never deletes or reposts the already published app ask
   expect((await slackInbound()).out).not.toContain("INBOUND_ANSWER");
   expect(calls("chat.postMessage")).toHaveLength(1);
   expect(calls("chat.update")).toEqual([]);
+  expect(await run(["ask", "repair", "a"], token)).toEqual(ok("REPAIRED a 500.1\n"));
+  expect(stored()).toMatchObject({ posted: place, settledCopy: { channel: "C1", ts: "500.1" } });
+  expect(stored().copyPending).toBeUndefined();
+  expect(calls("chat.update")).toMatchObject([{ channel: "C1", ts: "500.1", text: "Q (answered: A)" }]);
+  expect(await inbound()).toEqual(ok(ready));
+  expect((await slackInbound()).out).not.toContain("INBOUND_ANSWER");
+  expect(calls("chat.postMessage")).toHaveLength(1);
+});
+
+test("repair finds an accepted HTTP 500 copy by metadata and restores its controls without reposting", async () => {
+  config = { slackCopy: true };
+  const result = await run(ask, { ...token, DORI_TEST_POST_500: "1" });
+  expect(result.out).toBe("ASKED a 7\n");
+  expect(result.err).toContain("dori ask repair a");
+  expect((await run(["ask", "repair", "a"])).code).toBe(1);
+  expect(await run(["ask", "repair", "a"], token)).toEqual(ok("REPAIRED a 500.1\n"));
+  expect(calls("auth.test")).toEqual([]);
+  expect(calls("conversations.replies")).toMatchObject([{ channel: "C1", ts: "100.1", include_all_metadata: "true" }]);
+  expect(calls("chat.postMessage")).toHaveLength(1);
+  expect(JSON.stringify(calls("chat.update"))).toContain("dori_ask:a:cancel");
+  expect(stored().posted).toEqual({ channel: "C1", ts: "500.1" });
+  expect(stored().copyPending).toBeUndefined();
+  expect((await run([...answer, "--choice", "A"])).code).toBe(0);
+  expect(await inbound()).toEqual(ok(ready));
+  expect((await slackInbound()).out).toContain('INBOUND_ANSWER a choice {"choice":"A","via":"app-qa"} C1 500.1');
 });
 
 test("repair and lead cancellation still update a copied ask at its Slack place", async () => {

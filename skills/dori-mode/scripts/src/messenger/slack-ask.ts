@@ -64,13 +64,13 @@ export class AskStore {
     return underFileLock(this.file(id, ".lock"), action);
   }
 
-  /** Finalize the place and clear the pending flag in one rename; only then may inbound claim an answer. */
-  markPosted(id: string, posted: AskPlace): void {
+  /** Publish the relay place and copy recovery state in one rename. */
+  markPosted(id: string, posted: AskPlace, copy: Pick<AskRecord, "copyPending" | "settledCopy"> = {}): void {
     const file = this.file(id, ".json");
     const ask = readJson<AskRecord>(file);
     if (!ask) throw new Error(`ask ${id} is not reserved`);
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ ...ask, posted, copyPending: undefined }, null, 1));
+    writeFileSync(tmp, JSON.stringify({ ...ask, posted, copyPending: undefined, ...copy }, null, 1));
     renameSync(tmp, file);
   }
 

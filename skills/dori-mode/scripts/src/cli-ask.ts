@@ -70,9 +70,9 @@ const repair: Command = async ({ positionals, opt, config }) => {
 
 const repairPlace = async (store: AskStore, ask: AskRecord, stateDir: string, to?: string): Promise<AskPlace> => {
   const { id } = ask;
-  if (ask.posted?.channel === "app" && !ask.copyPending) return ask.posted;
+  let posted = ask.settledCopy ?? ask.posted;
+  if (posted?.channel === "app" && !ask.copyPending) return posted;
   const slack = slackClient();
-  let posted = ask.posted;
   if (!posted || ask.copyPending) {
     const channel = ask.channel ?? to ?? die(`ask ${id} does not record its channel; give --to CHANNEL`);
     const found = await findQuestion(slack, ask, channel);
@@ -83,7 +83,10 @@ const repairPlace = async (store: AskStore, ask: AskRecord, stateDir: string, to
     }
     if (!found) return die(`ask ${id} is not in Slack: nothing was posted; ask again with another --id`);
     posted = { channel, ts: found };
-    store.markPosted(id, posted);
+    // An app outcome may already be on stdout, even without a receipt. Restore Slack without moving its relay.
+    if (ask.copyPending === "unconfirmed" && ask.posted && store.outcome(id))
+      store.markPosted(id, ask.posted, { settledCopy: posted });
+    else store.markPosted(id, posted);
   }
   await finish(slack, stateDir, store, ask, posted, ask.threadTs);
   return posted;
@@ -101,10 +104,9 @@ type Listed = {
  * posted before questions carried one, by the bot's own message with the question's text.
  */
 const findQuestion = async (slack: Slack, ask: AskRecord, channel: string): Promise<string | undefined> => {
-  const bot = String((await timed(slack, "auth.test", {}))["user_id"] ?? "");
   const oldest = (Date.parse(ask.askedAt) / 1000 - 60).toFixed(6);
   const method = ask.threadTs ? "conversations.replies" : "conversations.history";
-  const byText: string[] = [];
+  const byText: Listed[] = [];
   let cursor: string | undefined;
   do {
     const params = {
@@ -122,12 +124,15 @@ const findQuestion = async (slack: Slack, ask: AskRecord, channel: string): Prom
         if (!isSlackTs(m.ts)) die(`ask ${ask.id}: invalid Slack message timestamp`);
         return m.ts;
       }
-      if (!ask.app && !m.metadata && m.user === bot && m.text === ask.question) byText.push(m.ts);
+      if (!ask.app && !m.metadata && m.text === ask.question) byText.push(m);
     }
     cursor = (page["response_metadata"] as { next_cursor?: string } | undefined)?.next_cursor || undefined;
   } while (cursor);
   // Only an unambiguous text match counts: two equal questions could be two asks.
-  return byText.length === 1 ? byText[0] : undefined;
+  if (!byText.length) return undefined;
+  const bot = (await timed(slack, "auth.test", {}))["user_id"];
+  const mine = byText.filter((m) => bot && m.user === bot);
+  return mine.length === 1 ? mine[0]?.ts : undefined;
 };
 
 /** The lead's cancel; run again after a failed chat.update, it repeats only the update. */
@@ -195,8 +200,9 @@ const post = async (stateDir: string, spec: AskSpec, store: AskStore, target: As
   } catch (e) {
     // The owner may already have answered in the app. A failed copy must never release that ask.
     if (target.posted) {
-      store.markPosted(spec.id, target.posted);
-      console.error(`dori ask: ${spec.id} is in the app; Slack copy unconfirmed (${errorText(e)})`);
+      const recovery = slack ? `; dori ask repair ${spec.id}` : "";
+      store.markPosted(spec.id, target.posted, slack ? { copyPending: "unconfirmed" } : {});
+      console.error(`dori ask: ${spec.id} is in the app; Slack copy unconfirmed (${errorText(e)})${recovery}`);
       return target.posted;
     }
     // Slack refused it: nothing was posted. Otherwise (no answer in time) the question may be in Slack already.
