@@ -67,8 +67,10 @@ const USAGE = `dori <command> [options]
   ask app --thread ID --kind choice|multi|text|approve --question TEXT [same question and wait flags as ask slack]
                                        ask in a dori-app conversation; copy to its Slack thread only when the hub enables it
   ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other]
-            [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]
+            [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--attach FILE ...] [--wait [--timeout S]]
                                        --body: context under the question; --option-note: one line shown with option N; --recommend: option number
+                                       --attach: a file the question is about (png, jpeg and webp show in the app; at most 10 files, 10 MiB each, 25 MiB in all),
+                                       stored with the question, and sent to the Slack thread right after it while a Slack copy is posted (both ask app and ask slack)
                                        post a question with Slack controls, print ASKED <id> <ts> (--wait: then the answer JSON)
   ask answer <id> --via NAME (--decision approve|deny [--reason TEXT] | --choice LABEL ... | --text TEXT | --cancel)
                                        answer an open question from another surface (e.g. a kiosk), or --cancel: the owner
@@ -135,6 +137,7 @@ const flags = parseArgs({
     "option-note": { type: "string", multiple: true },
     option: { type: "string", multiple: true },
     "allow-other": { type: "boolean" },
+    attach: { type: "string", multiple: true },
     via: { type: "string" },
     decision: { type: "string" },
     choice: { type: "string", multiple: true },

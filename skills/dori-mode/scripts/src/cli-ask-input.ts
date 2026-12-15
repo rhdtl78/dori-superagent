@@ -2,6 +2,7 @@ import { conversationId } from "./cli-app.ts";
 import { bodyOf } from "./cli-body.ts";
 import { type Cli, die } from "./cli-context.ts";
 import { AppHub } from "./messenger/app-hub.ts";
+import { type AskFile, loadAttachments } from "./messenger/ask-attachments.ts";
 import { guardText } from "./messenger/http.ts";
 import { ASK_KINDS, type AskKind, type AskRecord, type AskSpec, askProblem } from "./messenger/slack-ask-blocks.ts";
 import { realClock } from "./run.ts";
@@ -49,9 +50,18 @@ export const askInput = async (cli: Cli) => {
   return { spec, timeoutS };
 };
 
-export type AskTarget = Pick<AskRecord, "threadTs" | "app" | "posted" | "copyPending"> & { channel: string };
+export type AskTarget = Pick<AskRecord, "threadTs" | "app" | "posted" | "copyPending"> & {
+  channel: string;
+  files: readonly AskFile[];
+};
 
-export const askTarget = async ({ key, need, opt, values }: Cli): Promise<AskTarget> => {
+export const askTarget = async (cli: Cli): Promise<AskTarget> => {
+  const loaded = loadAttachments(cli.strings("attach"));
+  const files = typeof loaded === "string" ? die(loaded) : loaded;
+  return { ...(await placeOf(cli)), files };
+};
+
+const placeOf = async ({ key, need, opt, values }: Cli): Promise<Omit<AskTarget, "files">> => {
   if (key === "slack") {
     const channel = need("to");
     const threadTs =

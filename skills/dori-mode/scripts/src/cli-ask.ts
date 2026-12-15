@@ -1,5 +1,6 @@
 import { type AskTarget, askInput, askTarget } from "./cli-ask-input.ts";
 import { type Command, die } from "./cli-context.ts";
+import { releaseAsk, reserveAsk, uploadAttachments } from "./messenger/ask-attachments.ts";
 import { MessengerError, type RetryPolicy } from "./messenger/http.ts";
 import { slackClient } from "./cli-messenger.ts";
 import {
@@ -185,9 +186,10 @@ const answer: Command = async ({ positionals, strings, need, values, config }) =
 };
 
 const post = async (stateDir: string, spec: AskSpec, store: AskStore, target: AskTarget): Promise<AskPlace> => {
-  const { channel, threadTs } = target;
+  const { files, ...where } = target;
+  const { channel, threadTs } = where;
   let slack = target.posted ? undefined : slackClient();
-  if (!store.reserve({ ...spec, ...target, askedAt: iso(realClock) }))
+  if (!reserveAsk(store, { ...spec, ...where, askedAt: iso(realClock) }, files))
     die(`ask ${spec.id} already exists; pick another --id`);
   if (target.posted && !target.copyPending) return target.posted;
   // The question goes out without controls; they are added once its place is on disk, so no click can come first.
@@ -212,13 +214,14 @@ const post = async (stateDir: string, spec: AskSpec, store: AskStore, target: As
     }
     // Slack refused it: nothing was posted. Otherwise (no answer in time) the question may be in Slack already.
     if (e instanceof MessengerError && e.status === 200 && e.code) {
-      store.release(spec.id);
+      releaseAsk(store, spec.id, files);
       throw e;
     }
     return die(`ask ${spec.id}: no answer from Slack (${errorText(e)}); it may be posted: dori ask repair ${spec.id}`);
   }
   const posted = { channel: String(reply["channel"] ?? channel), ts: String(reply["ts"]) };
   store.markPosted(spec.id, posted);
+  await uploadAttachments(slack, spec.id, posted, threadTs, files);
   await finish(slack, stateDir, store, spec, posted, threadTs);
   return posted;
 };

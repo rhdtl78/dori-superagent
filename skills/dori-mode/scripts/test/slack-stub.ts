@@ -10,6 +10,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 // first chat.update writes as cancelled before it answers: a cancel that lands while the controls are on their way.
 // $DORI_TEST_HANG names Web API methods (comma-separated) that take the call but never answer until it is aborted.
 // conversations.history lists the chat.postMessage calls already logged for that channel, as message 500.1.
+// $DORI_TEST_UPLOAD_ERROR makes files.getUploadURLExternal answer that error; uploads are logged as upload.put.
 // $DORI_TEST_POST_500 accepts the post into history before responding with HTTP 500.
 const log = process.env["DORI_TEST_FETCH_LOG"] ?? "";
 const refusal = process.env["DORI_TEST_REACTIONS_ERROR"];
@@ -56,6 +57,22 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
     );
   const answer = (value: object) => new Response(JSON.stringify(value), { status: 200 });
+  if (method === "files.getUploadURLExternal" && process.env["DORI_TEST_UPLOAD_ERROR"])
+    return answer({ ok: false, error: process.env["DORI_TEST_UPLOAD_ERROR"] });
+  if (method === "files.getUploadURLExternal")
+    return answer({
+      ok: true,
+      upload_url: `https://upload.slack.test/put/${body.filename}`,
+      file_id: `F${body.filename}`,
+    });
+  if (input.toString().startsWith("https://upload.slack.test/put/")) {
+    appendFileSync(
+      log,
+      `${JSON.stringify({ method: "upload.put", body: { name: method, bytes: (init?.body as Uint8Array | undefined)?.byteLength ?? 0 } })}\n`,
+    );
+    return new Response("OK", { status: 200 });
+  }
+  if (method === "files.completeUploadExternal") return answer({ ok: true });
   if (method === "auth.test") return answer({ ok: true, user_id: "U_DORI", bot_id: "B_DORI" });
   if (method === "bots.info") return answer({ ok: true, bot: { app_id: "A_DORI" } });
   if (method === "apps.connections.open") return answer({ ok: true, url: socketUrl() });

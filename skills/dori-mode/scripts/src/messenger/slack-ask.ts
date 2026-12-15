@@ -50,7 +50,7 @@ export class AskStore {
     this.dir = join(stateDir, "asks");
   }
 
-  private file(id: string, suffix: string): string {
+  file(id: string, suffix: string): string {
     if (!isAskId(id)) throw new Error(`not an ask id: ${JSON.stringify(id)}`);
     return join(this.dir, `${id}${suffix}`);
   }
