@@ -103,6 +103,26 @@ test("runtime is herdr, hc or absent; any other value stops the load with Config
   }
 });
 
+test("machines load with a default shell and no extra PATH; a malformed entry stops the load with ConfigError", async () => {
+  const path = join(state.dir, "config.json");
+  await Bun.write(path, JSON.stringify({ machines: { "worklab-mbp": { home: "/Users/kether" } } }));
+  expect((await loadConfig(path, "/home/ana")).machines).toEqual({
+    "worklab-mbp": { home: "/Users/kether", shell: "/bin/zsh", pathDirs: [] },
+  });
+  const bad = [
+    { "Bad Name": { home: "/h" } },
+    { box: { home: "relative" } },
+    { box: { home: "/h", shell: "zsh" } },
+    { box: { home: "/h", pathDirs: ["/a b"] } },
+    { box: { home: "/h", pathDirs: "/a" } },
+    [],
+  ];
+  for (const machines of bad) {
+    await Bun.write(path, JSON.stringify({ machines }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toBeInstanceOf(ConfigError);
+  }
+});
+
 test("hook templates fill each argument separately, so text with spaces or quotes stays one argument", () => {
   const argv = fill(["notify", "--thread", "{thread}", "--text", "{text}"], {
     thread: "chat:1/2",

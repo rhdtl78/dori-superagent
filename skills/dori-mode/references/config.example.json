@@ -6,6 +6,10 @@
   "workspaces": ["lanes"],
   "ignorePanes": [],
   "leadPane": "<your herdr pane id, from: herdr pane current>",
+  "leadMachine": "my-server",
+  "machines": {
+    "my-laptop": { "home": "/Users/me", "shell": "/bin/zsh", "pathDirs": ["$HOME/.bun/bin", "$HOME/.local/bin"] }
+  },
   "defaultCwd": "~/code/my-project",
   "agentCommand": ["omo", "--model", "{model}", "{prompt}"],
   "defaultModel": "anthropic/claude-opus-5-5",
@@ -40,7 +44,9 @@
     "loadOk": 80,
     "memFreeMinPct": 20,
     "diskFreeMinGb": 50,
-    "panesMax": 20
+    "panesMax": 20,
+    "laneHeavyCores": 4,
+    "laneHeavySeconds": 120
   },
   "hooks": {
     "threadReply": ["my-messenger", "reply", "--thread", "{thread}", "--text", "{text}"],

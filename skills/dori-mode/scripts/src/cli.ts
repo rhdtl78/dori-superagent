@@ -18,6 +18,7 @@ import { realClock, run } from "./run.ts";
 const USAGE = `dori <command> [options]
 
   launch <key> --title T --brief FILE --done "merged o/r#N; closed o/r#M" [--thread REF] [--model M] [--cwd DIR]
+         [--on MACHINE [--needs TOOL ...]]
          [--wall-minutes N|none] [--token-limit N|none] [--cost-limit N|none] [--activity-path FILE ...] [--dry-run]
   adopt  <key> --pane ID --title T --brief FILE --done "..." [--thread REF]
   attach <key> [--print]               watch an omo-host lane: an hc terminal running omo's attached TUI client (--print: the command only)
@@ -48,7 +49,7 @@ const USAGE = `dori <command> [options]
   watch                                long-running: emits LANE_* lines every 30 s
   freshness [--loop MIN]               nudge silent lanes, post their last report via hooks.threadReply
   dead-panes [--loop MIN]              print DEAD_PANE <id> for stopped agent panes
-  guard [--loop MIN]                   host load, memory, disk and pane-count alerts
+  guard [--loop MIN]                   host load, memory, disk and pane-count alerts; with --loop also LANE_HEAVY (a lane's processes above guard.laneHeavyCores for guard.laneHeavySeconds)
   heavy <label> -- <command ...>       run a heavy command when free memory and load allow one more
   heavy --status                       the current dynamic heavy limit, why, and the held slots
   can-launch                           exit 0 if the host has room for a new lane, else print why and exit 4
@@ -99,6 +100,8 @@ const flags = parseArgs({
     thread: { type: "string" },
     model: { type: "string" },
     cwd: { type: "string" },
+    on: { type: "string" },
+    needs: { type: "string", multiple: true },
     pane: { type: "string" },
     evidence: { type: "string" },
     reason: { type: "string", multiple: true },

@@ -16,6 +16,7 @@ import {
   type SlotDeps,
 } from "./heavy-slot.ts";
 import { guardTick, sampleHost, sampleLoadMemory } from "./host-guard.ts";
+import { laneHeavyTick, newLaneHeavyState } from "./lane-heavy.ts";
 import { fetchHttp } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
 import { Reports } from "./reports.ts";
@@ -136,12 +137,14 @@ export const opsCommands: Readonly<Record<string, Command>> = {
         console.log(line);
     });
   },
-  guard: async ({ loopMinutes, config }) => {
+  guard: async ({ loopMinutes, config, deps }) => {
     const state = { alerting: false };
+    const heavy = newLaneHeavyState();
     const minutes = loopMinutes();
     console.log("HOST_GUARD_READY");
     await every(minutes, async () => {
       for (const line of guardTick(await sampleHost(run), config.guard, state)) console.log(line);
+      for (const line of await laneHeavyTick(deps, config.guard, heavy)) console.log(line);
     });
   },
   heavy,

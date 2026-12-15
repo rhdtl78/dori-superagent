@@ -5,6 +5,7 @@ import { statusWord } from "./probe.ts";
 
 const NAME_MAX = 32;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MACHINE_NAME = /^[a-z0-9][a-z0-9-]*$/;
 export const RM_RETRIES = 5;
 export const RM_RETRY_MS = 200;
 
@@ -44,6 +45,8 @@ async function liveNames(exec: Exec): Promise<Set<string>> {
 export function createArgv(spec: CreateSpec, shell: string, name: string | undefined): string[] {
   for (const key of Object.keys(spec.env))
     if (!ENV_KEY.test(key)) throw new Error(`env key ${JSON.stringify(key)} is not a shell variable name`);
+  if (spec.machine !== undefined && !MACHINE_NAME.test(spec.machine))
+    throw new Error(`machine ${JSON.stringify(spec.machine)} is not a Doriterm machine name`);
   const labels = [
     `dori.group=${spec.group ?? "dori"}`,
     `dori.role=${spec.role}`,
@@ -55,6 +58,7 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
     "--bg",
     "--no-parent",
     "--no-notify",
+    ...(spec.machine === undefined ? [] : ["--on", spec.machine]),
     "--cwd",
     spec.cwd,
     ...labels.flatMap((l) => ["--label", l]),
@@ -91,13 +95,13 @@ export async function start(exec: Exec, id: string, command: string): Promise<vo
   await hcCall(exec, ["send", id, "--", command]);
 }
 
-/** This core's live terminals, all of them or those labelled `dori.group=<group>`. */
-export async function list(exec: Exec, group: string | undefined): Promise<SessionInfo[]> {
+/** This core's live terminals, all of them or those labelled `dori.group=<group>`; `remote` adds other machines' mirrored ones. */
+export async function list(exec: Exec, group: string | undefined, remote = false): Promise<SessionInfo[]> {
   const result = await hcCall(exec, ["ls", ...(group === undefined ? [] : ["--label", `dori.group=${group}`])]);
   const out: SessionInfo[] = [];
   for (const t of rows(result)) {
     const id = str(t["address"]);
-    if (!isLocal(id) || t["state"] !== "live") continue;
+    if (id === undefined || (!remote && !isLocal(id)) || t["state"] !== "live") continue;
     const [name, cwd, status, agent] = [str(t["name"]), str(t["cwd"]), statusWord(t["status"]), str(t["agent"])];
     out.push({
       ref: { runtime: "hc", id, ...(group === undefined ? {} : { group }) },

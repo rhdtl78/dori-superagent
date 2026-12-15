@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/types.ts";
+import { AGENT_SESSION_KINDS, refMachine, type SessionRef } from "../../../../src/runtime/types.ts";
 import { type ChosenRuntimes, type Runner, runtimesFor } from "./run.ts";
 
 export type Proc = { readonly pid: number; readonly ppid: number; readonly cmd: string };
@@ -26,10 +26,10 @@ export const parseProcs = (out: string): Proc[] =>
 
 export const procTable = async (run: Runner): Promise<Proc[]> => parseProcs((await run(PS_ARGV)).out);
 
-export const descendants = (table: readonly Proc[], root: number): Proc[] => {
-  const byParent = new Map<number, Proc[]>();
+export const descendants = <T extends Proc>(table: readonly T[], root: number): T[] => {
+  const byParent = new Map<number, T[]>();
   for (const p of table) byParent.set(p.ppid, [...(byParent.get(p.ppid) ?? []), p]);
-  const out: Proc[] = [];
+  const out: T[] = [];
   const queue = [...(byParent.get(root) ?? [])];
   for (let p = queue.shift(); p; p = queue.shift()) {
     out.push(p);
@@ -74,6 +74,8 @@ export const resolveSession = async (
 ): Promise<SessionHit> => {
   // An agent session's ref is its omo session id: no process to search.
   if (AGENT_SESSION_KINDS.has(ref.runtime)) return { id: ref.id, via: "runtime" };
+  // The root pid of a terminal on another machine means nothing in this host's process table.
+  if (refMachine(ref) !== undefined) return { id: "", via: "none" };
   const rootPid = await rootPidOf(ref, deps);
   // The root itself is a candidate: an agent run directly as the session's program has no shell above it.
   const candidates = rootPid ? [...table.filter((p) => p.pid === rootPid), ...descendants(table, rootPid)] : [];

@@ -47,7 +47,8 @@ export const hcAnswer = (w: HcWorld, argv: readonly string[]): Ran => {
   const [verb, id = ""] = args;
   if (verb === "run") {
     const labels = Object.fromEntries(flagValues(args, "--label").map((kv) => [kv.split("=")[0], kv.split("=")[1]]));
-    const address = `t${Object.keys(w.terminals).length + 1}`;
+    const [machine] = flagValues(args, "--on");
+    const address = `${machine ? `${machine}/` : ""}t${Object.keys(w.terminals).length + 1}`;
     const shell = { name: "zsh", argv: ["zsh"], pid: 950 };
     w.terminals[address] = hcTerm({ labels, status: null, foreground: shell, turn: 0 });
     return ok({ address, state: "live", labels });
@@ -71,6 +72,7 @@ export const hcAnswer = (w: HcWorld, argv: readonly string[]): Ran => {
   const t = w.terminals[id];
   if (!t) return fail("not_found", `no terminal "${id}"`);
   if (verb === "get") return ok({ address: id, ...t });
+  if (verb === "put") return ok({ bytes: 1, path: `/remote-files/${id}/${(args[2] ?? "").split("/").at(-1)}` });
   if (verb === "read") return ok({ text: t.screen ?? "" });
   if (verb === "keys") return ok({ status: t.status?.state ?? null, turn: t.turn });
   if (verb === "kill") return ok({ address: id, ...Object.assign(t, { state: "finished" }) });

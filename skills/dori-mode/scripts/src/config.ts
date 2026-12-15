@@ -2,7 +2,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import type { RuntimeKind, TerminalKind } from "../../../../src/runtime/types.ts";
+import { type MachineConfig, machinesProblem, readMachines } from "./remote-config.ts";
 import type { SupervisionOptions } from "./supervision-observe.ts";
+import { repoIdentities } from "./config-identities.ts";
 import type { CommitIdentity } from "./verify-pr-check.ts";
 
 export type ArgvTemplate = readonly string[];
@@ -21,6 +23,13 @@ export type GuardThresholds = {
   readonly panesMax: number;
 };
 
+export type LaneHeavyThresholds = {
+  /** `dori guard` reports a lane whose processes use more than this many cores... */
+  readonly laneHeavyCores: number;
+  /** ...for longer than this many seconds. */
+  readonly laneHeavySeconds: number;
+};
+
 export type DoriConfig = {
   /** Where new sessions open; absent = detected (see run.ts runtimeChoice). */
   readonly runtime?: TerminalKind;
@@ -33,6 +42,10 @@ export type DoriConfig = {
   readonly workspaces: readonly string[];
   readonly ignorePanes: readonly string[];
   readonly leadPane: string;
+  /** This host's name in the Doriterm mesh: how a lane on another machine reaches the lead (`hc send <name>/<pane>`). */
+  readonly leadMachine?: string;
+  /** Machines a lane may run on (`dori launch --on <name>`); a machine not listed here is refused. */
+  readonly machines: Readonly<Record<string, MachineConfig>>;
   readonly defaultCwd: string;
   readonly agentCommand: ArgvTemplate;
   readonly defaultModel: string;
@@ -50,7 +63,7 @@ export type DoriConfig = {
   readonly heavyJobMemGb: number;
   readonly heavyMaxLoad: number;
   readonly deadPanePatterns: readonly string[];
-  readonly guard: GuardThresholds;
+  readonly guard: GuardThresholds & LaneHeavyThresholds;
   readonly hooks: Hooks;
   /** Expected Git author and committer per lowercase `owner/repo`, for `verify-pr` and the lane footer. */
   readonly repoIdentities: Readonly<Record<string, CommitIdentity>>;
@@ -63,6 +76,7 @@ export const defaultConfig = (home = homedir()): DoriConfig => ({
   workspaces: [],
   ignorePanes: [],
   leadPane: "",
+  machines: {},
   defaultCwd: home,
   agentCommand: ["omo", "--model", "{model}", "{prompt}"],
   defaultModel: "anthropic/claude-opus-5-5",
@@ -78,7 +92,15 @@ export const defaultConfig = (home = homedir()): DoriConfig => ({
   heavyJobMemGb: 4,
   heavyMaxLoad: 80,
   deadPanePatterns: ["has stopped", "no suitable jobs"],
-  guard: { loadAlert: 150, loadOk: 80, memFreeMinPct: 20, diskFreeMinGb: 50, panesMax: 20 },
+  guard: {
+    loadAlert: 150,
+    loadOk: 80,
+    memFreeMinPct: 20,
+    diskFreeMinGb: 50,
+    panesMax: 20,
+    laneHeavyCores: 4,
+    laneHeavySeconds: 120,
+  },
   hooks: {},
   repoIdentities: {},
   supervision: {
@@ -92,28 +114,6 @@ export const configPath = (): string => process.env["DORI_CONFIG"] ?? join(homed
 
 export const expandHome = (path: string, home = homedir()): string =>
   path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
-
-const isIdentity = (value: unknown): value is CommitIdentity => {
-  const v = value as { name?: unknown; email?: unknown } | null;
-  return (
-    typeof v === "object" &&
-    v !== null &&
-    typeof v.name === "string" &&
-    !!v.name.trim() &&
-    typeof v.email === "string" &&
-    !!v.email.trim()
-  );
-};
-
-// The file is untrusted JSON: keep only well-formed identities, so a bad entry reads as an unconfigured repo.
-const repoIdentities = (value: unknown): Record<string, CommitIdentity> =>
-  typeof value !== "object" || value === null || Array.isArray(value)
-    ? {}
-    : Object.fromEntries(
-        Object.entries(value).flatMap(([repo, identity]) =>
-          isIdentity(identity) ? [[repo.toLowerCase(), identity]] : [],
-        ),
-      );
 
 export class ConfigError extends Error {}
 
@@ -186,10 +186,13 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   checkRuntime("laneRuntime", raw.laneRuntime, LANE_RUNTIMES);
   checkRuntime("leadRuntime", raw.leadRuntime, LANE_RUNTIMES);
   checkSupervision(raw.supervision);
+  const machineError = machinesProblem(raw.machines);
+  if (machineError) throw new ConfigError(machineError);
   const merged: DoriConfig = {
     ...base,
     ...raw,
     guard: { ...base.guard, ...raw.guard },
+    machines: readMachines(raw.machines),
     hooks: { ...base.hooks, ...raw.hooks },
     repoIdentities: repoIdentities(raw.repoIdentities),
     // Only a string is a marker: null or false would quietly turn the goal check off, and an object would never show.

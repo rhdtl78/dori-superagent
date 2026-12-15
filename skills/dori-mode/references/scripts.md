@@ -23,6 +23,8 @@ Needs: bun 1.3+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`close
 | `runtime` | detected | every command that opens or reads a session: `"herdr"` or `"hc"`. Unset, the Dori picks hc inside an hc terminal (`HC_TERMINAL_ID`), herdr inside a herdr pane (`HERDR_PANE_ID`), else hc when it is on PATH, else herdr, and refuses only when neither is there. Lanes already open stay on the runtime that opened them |
 | `laneRuntime` | `runtime` | `launch`: where new lanes open, `"herdr"`, `"hc"` or `"omo-host"`. `omo-host` opens each lane as a session of omo's shared engine host (one process per machine, a few MB per idle lane) instead of a TUI omo in a terminal; `runtime` never takes `omo-host`. Such a lane has no terminal: `dori attach` opens a view, and its env (`DORI_CONFIG`, the token-file variables) rides in the dori commands its footer names |
 | `leadRuntime` | `runtime` | `launch`, `boot`: where the lead session lives, `"herdr"`, `"hc"` or `"omo-host"`; a lane's footer names how it reaches the lead by this kind, and `boot` prints `LEAD_RUNTIME <kind> (from config)`. `dori up` does not read it |
+| `leadMachine` | none | `launch --on`: this host's name in the Doriterm mesh (`hc machine ls` on another machine shows it), so a lane there can reach the lead as `<leadMachine>/<leadPane>` |
+| `machines` | none | `launch --on`: the machines a lane may run on, each `{ "home": "/Users/me", "shell": "/bin/zsh", "pathDirs": ["$HOME/.bun/bin"] }`. `home` maps a `cwd` under this host's home onto that machine (a `cwd` elsewhere is the same path there); `shell` (default `/bin/zsh`) is the terminal the lane opens, so its rc files run; `pathDirs` are put first on `PATH` for the preflight and the agent start, for tools a login `PATH` lacks |
 | `stateDir` | `~/.dori/state` | registry, heavy slots |
 | `laneWorkspace` | current workspace | `launch`: the herdr workspace, or on hc the `dori.group` label (default `dori`) |
 | `workspaces` | all | `sync`, `dead-panes`: herdr workspaces, or `dori.group` labels on hc |
@@ -36,7 +38,7 @@ Needs: bun 1.3+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`close
 | `closeAfterMin` | 5 | `watch` |
 | `heavyMinSlots`, `heavyMaxSlots`, `heavyJobMemGb`, `heavyMaxLoad` | 1, 4, 4, 80 | `heavy` (the old `heavySlots` is read as `heavyMaxSlots`) |
 | `deadPanePatterns` | `has stopped`, `no suitable jobs` | `dead-panes` |
-| `guard` | load 150/80, 20% memory, 50 GB disk, 20 panes | `guard` |
+| `guard` | load 150/80, 20% memory, 50 GB disk, 20 panes, a lane above 4 cores (`laneHeavyCores`) for 120 s (`laneHeavySeconds`) | `guard` |
 | `hooks.threadReply`, `hooks.threadDone` | none | `freshness`, `close` |
 | `hooks.transcribe` | none | `transcribe` (argv with `{file}`, prints the text) |
 | `supervision` | no ceilings by default (set wallMinutes, tokens or costUsd to enable); hung after 20 min | `freshness`, `launch`, `close` (see Supervision below) |
@@ -68,15 +70,27 @@ Every module takes its HTTP, clock and timers as arguments. That is how the test
 
 ## Commands
 
-### `dori launch <key> --title T --brief FILE --done "..." [--thread REF] [--model M] [--cwd DIR] [--dry-run]`
+### `dori launch <key> --title T --brief FILE --done "..." [--thread REF] [--model M] [--cwd DIR] [--on MACHINE [--needs TOOL ...]] [--dry-run]`
 Opens a lane: puts the current lessons (below), global and the repo's, above the brief, appends the footer, opens a tab, starts the agent, and after 20 seconds checks it: `STARTUP_ERROR` on a known failure in the pane, not counting a line that is omo's warning about an extension it cannot load (the screen is read unwrapped, so the warning counts as one line however narrow the pane; at that check, or on an idle agent with no goal during the goal wait), `STARTUP_OK` only when the runtime reports the agent idle or working and it has a goal (unless `goalMarker` is empty): omo's goal record for the session this launch started (`sessionsDir`, matched by the launch prompt naming the lane) is active, which holds at any pane width, or `goalMarker` shows in the pane's footer, its last three non-empty lines, so agent output above it does not count, `STARTUP_NO_GOAL` when the agent runs but still shows no goal `startupWaitSeconds` after the start (an agent that has not reported a status yet is waited for the same way, while a `shell`, a failed status lookup or a known failure ends the wait at once), and `STARTUP_DONE <key>` (exit 0) when the session is gone or can no longer be read and the lane is already closed, verified-done or reported done, `STARTUP_UNCONFIRMED` (with the last lines) otherwise. Exit 3 on anything but `STARTUP_OK` or `STARTUP_DONE`.
 
 The lane never gets the Slack token itself: on hc every env value is a command-line argument, which `ps`, `hc get` and logs show. When the launcher has `DORI_SLACK_TOKEN_FILE`, or a `slack-token` file sits next to its config, the lane gets that path as `DORI_SLACK_TOKEN_FILE` and an empty `DORI_SLACK_TOKEN`, so a token inherited from another home's core cannot win. The path is passed absolute. A `DORI_SLACK_TOKEN_FILE` outside the launcher's home (its config's directory) is most likely inherited from another home, so the launch refuses it (`token file refused: ...`) unless `DORI_SLACK_TOKEN_FILE_OUTSIDE_HOME=1` says it is meant; links are resolved first, and the flag is passed to the lane empty. `dori boot` refuses such a path the same way. With neither, the lane env is unchanged.
 
 `--dry-run` prints the brief as the lane would get it, lessons and footer included, and changes nothing.
 
+**`--on MACHINE`** opens the lane's terminal on another machine of the Doriterm mesh (`hc run --on`). The default stays this host. The lane's id is the mesh address `<machine>/<tN>` and its record gets `machine`; `watch`, `freshness`, `dead-panes`, `sync`, `close` and `adopt` read and act on it through that address, and a terminal of another machine is listed only when a registered lane owns it. The machine must be under `machines`, `leadMachine` must be set, and lanes must open on hc. Before anything starts, a preflight runs one read-only script on the machine and refuses with each gap named. It never opens a secret and copies nothing between machines. What the machine needs:
+
+| Check | Set it up on the machine |
+|---|---|
+| `omo`, `git`, `hc` on `PATH` (plus each `--needs` tool: `gh`, `glab`, `gcloud`) | install them, or add their directory to `machines.<name>.pathDirs` |
+| omo login (`~/.omo/agent/auth.json` exists) | run omo there once and sign in with that machine's own subscription |
+| git `user.name` and `user.email`, and push credentials (a credential helper or a readable, non-empty ssh private key (a symlink to one counts); a `.pub` file, an empty or unreadable file, a directory, a dangling link or a helper set to the empty string does not) | set them there; the footer's `repoIdentities` still apply per commit |
+| the lane's `cwd` | clone the repository at the mapped path |
+| the lead terminal `<leadMachine>/<leadPane>` (that exact address) visible in the machine's `hc ls`, and `hc exec --on <leadMachine>` able to run this CLI | join the machines in one mesh |
+
+No dori CLI, state directory or token is needed there: the footer names `hc exec --on <leadMachine> ... bun <cli.ts>` as the dori command, so the registry, journals and Slack token files stay on this host, and the lane reports with `hc send <leadMachine>/<leadPane>`. The lane gets no environment variables. Heavy builds and tests are the reason to use it: the lane's processes run on that machine, so `dori guard` does not judge them (the machine's own load is its own).
+
 ### `dori adopt <key> --pane ID --title T --brief FILE --done "..." [--thread REF]`
-Registers a lane that is already running. A `--pane` id without a runtime prefix (`hc:`, `herdr:`) or the herdr `w1:p3` shape is recorded on the runtime new lanes open on, the one `dori boot` prints as `RUNTIME`.
+Registers a lane that is already running. A `--pane` id without a runtime prefix (`hc:`, `herdr:`) or the herdr `w1:p3` shape is recorded on the runtime new lanes open on, the one `dori boot` prints as `RUNTIME`. A terminal on another machine is `hc:<machine>/<tN>` (or the bare mesh address on hc); its `machine` is recorded.
 
 ### `dori attach <key> [--print]`
 
@@ -161,6 +175,8 @@ Prints `DEAD_PANE <id>` once per hour for a pane with no running agent status wh
 
 ### `dori guard [--loop MIN]`
 Prints `HOST_GUARD ALERT <reasons>` when load, free memory, free disk or the pane count crosses its threshold, and `HOST_GUARD CLEAR` when it recovers. It also prints `COMPUTE_READY` / `COMPUTE_BUSY` as load crosses `loadOk`. Only changes are printed.
+
+With `--loop` it also watches the lanes on this host: when the processes under a lane's terminal use more than `guard.laneHeavyCores` cores (CPU time over wall time since the last tick) for `guard.laneHeavySeconds` seconds, it prints `HOST_GUARD LANE_HEAVY <key> <command> (<n> cores for <s> s)`, naming the heaviest process, and types a note into that lane telling it to move heavy builds and tests to another machine (`HOST_GUARD LANE_NUDGE <key> delivered|unconfirmed|failed`). Each spell is reported once; it ends when the lane drops under the threshold. Nothing is stopped or signalled. A lane on another machine (`--on`) and an `omo-host` lane are skipped, since this host's `ps` does not show their processes. A single run without `--loop` has no earlier reading to compare with and reports no lane.
 
 ### `dori can-launch`
 Prints `CAN_LAUNCH` and exits 0 when the host has room for another lane. Otherwise it prints `HOLD <reasons>` and exits 4. The reasons come from the guard's memory, disk and pane-count thresholds. CPU load alone never holds a launch, because it moves too fast to plan around.

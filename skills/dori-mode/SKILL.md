@@ -102,7 +102,7 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 
 | Command | Does |
 |---|---|
-| `dori launch` / `dori adopt` | open a lane in a new tab, or register one already running |
+| `dori launch` / `dori adopt` | open a lane in a new tab (`--on <machine>`: on another Doriterm machine), or register one already running |
 | `dori sync [--write]` | rebuild the registry from live panes, report drift |
 | `dori boot` | after a restart or compaction: vanished panes, drift count, workspace-filter mismatch, lane journals, open worklog items, watches left on finished lanes; read-only, non-zero exit on drift or a config warning |
 | `dori report` | a lane records a milestone, blocker, question, halt or done in its `reports.jsonl` and prints the `[REPORT]` line |
@@ -115,7 +115,7 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 | `dori watch` | the 5-minute auto-close watcher (run it as a persistent monitor) |
 | `dori freshness` | nudge silent lanes, post their last report to their thread; block lanes at their wall, token or cost ceiling; flag hung calls |
 | `dori dead-panes` | report agent panes that stopped |
-| `dori guard` | host load, memory, disk and pane-count alerts |
+| `dori guard` | host load, memory, disk and pane-count alerts; with `--loop`, a lane's heavy processes (`LANE_HEAVY`) |
 | `dori heavy <label> -- <cmd>` | run a heavy command when free memory and load allow one more (`--status` shows the current limit and why) |
 | `dori can-launch` | is there room for a new lane? exit 4 with the reasons if not |
 | `dori send` / `dori presence` / `dori transcribe` | messenger utilities: post or edit on Slack, Telegram or Discord; stay shown online; voice note to text |

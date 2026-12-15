@@ -4,6 +4,7 @@ import {
   AGENT_SESSION_KINDS,
   type DeliverWhen,
   formatRef,
+  refMachine,
   type SessionInfo,
   type SessionRef,
 } from "../../../../src/runtime/types.ts";
@@ -18,7 +19,8 @@ const SCREEN_LINES = 60;
 
 /**
  * Every session of every runtime in use: the selected kind, each kind a registered lane lives on, and any kind built
- * so far. `group` keeps only the sessions of that group (a herdr workspace, an hc `dori.group` label).
+ * so far. `group` keeps only the sessions of that group (a herdr workspace, an hc `dori.group` label). A terminal on
+ * another machine of the mesh is listed only when one of `lanes` owns it: the rest of that machine is not ours to watch.
  */
 export const listSessions = async (
   rts: Runtimes,
@@ -31,10 +33,13 @@ export const listSessions = async (
   } catch (e) {
     if (rts.kinds().length === 0) throw e;
   }
+  const owned = new Set((options.lanes ?? []).flatMap((l) => (l.sessionRef ? [formatRef(l.sessionRef)] : [])));
+  const remote = (options.lanes ?? []).some((l) => l.sessionRef && refMachine(l.sessionRef) !== undefined);
   const out: SessionInfo[] = [];
   for (const kind of rts.kinds()) {
     const rt = rts.for({ runtime: kind, id: "" });
-    out.push(...(await rt.list(options.group === undefined ? undefined : { group: options.group })));
+    const listed = await rt.list({ ...(options.group === undefined ? {} : { group: options.group }), remote });
+    out.push(...listed.filter((s) => refMachine(s.ref) === undefined || owned.has(formatRef(s.ref))));
   }
   return out;
 };
@@ -68,7 +73,7 @@ export const ALIVE_STATUSES: ReadonlySet<string> = new Set(["idle", "working", "
  */
 export const agentStatus = async (rts: Runtimes, ref: SessionRef): Promise<string | undefined> => {
   const rt = rts.for(ref);
-  const listed = (await rt.list()).find((s) => s.ref.id === ref.id)?.status;
+  const listed = (await rt.list({ remote: refMachine(ref) !== undefined })).find((s) => s.ref.id === ref.id)?.status;
   const status = listed ?? (AGENT_SESSION_KINDS.has(ref.runtime) ? (await rt.probe(ref)).status : undefined);
   return status === "shell" || status === "gone" ? undefined : status;
 };
