@@ -76,6 +76,19 @@ test("send --new opens a conversation in the project named by p<id> or by name, 
   ]);
 });
 
+test("send app --slack-text posts the Slack wording beside the app text, and is refused empty or on another platform", async () => {
+  serve(() => Response.json({ message: { id: 9, threadId: 30, project: "p4" } }, { status: 201 }));
+  const args = ["send", "app", "--thread", "30", "--text", "app words"];
+  expect(await cli(...args, "--slack-text", "slack words")).toEqual({ code: 0, out: "SENT 9 thread=30 project=p4", err: "" });
+  expect(posted()).toEqual([{ threadId: 30, text: "app words", slackText: "slack words", clientId: undefined }]);
+  expect(await cli(...args, "--slack-text", "")).toMatchObject({ code: 1, err: "--slack-text is empty" });
+  expect(await cli("send", "slack", "--to", "C1", "--text", "hi", "--slack-text", "x")).toMatchObject({
+    code: 1,
+    err: "--slack-text is for send app",
+  });
+  expect(posted()).toHaveLength(1);
+});
+
 test.each([
   [["--to", "C1", "--new"], "app takes --thread ID or --new [--project p<id>|NAME], not --to"],
   [[], "give exactly one of --thread ID and --new"],

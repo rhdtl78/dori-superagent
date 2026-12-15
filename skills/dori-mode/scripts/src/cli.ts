@@ -56,7 +56,8 @@ const USAGE = `dori <command> [options]
   send <slack|telegram|discord> --to TARGET (--text TEXT | --body-file FILE|-) [--thread ID] [--edit ID]
                                        --body-file: multi-line text from a file or stdin (-); Slack shows its paragraphs and lists as blocks, --text is then the fallback
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
-  send app (--thread ID | --new [--project p<id>|NAME]) (--text TEXT | --body-file FILE|-)
+  send app (--thread ID | --new [--project p<id>|NAME]) (--text TEXT | --body-file FILE|-) [--slack-text TEXT]
+                                       --slack-text: the wording of the Slack copy only; the app shows the text
                                        reply in a dori-app conversation, or start one in a project or project-less
   app project ls [--json]              dori-app projects: p<id> name channel last-activity conversations [archived]
   app project attach --conversation ID (--project p<id>|NAME | --none)
@@ -134,6 +135,7 @@ const flags = parseArgs({
     question: { type: "string" },
     body: { type: "string" },
     "slack-body": { type: "string" },
+    "slack-text": { type: "string" },
     "body-file": { type: "string" },
     recommend: { type: "string" },
     "option-note": { type: "string", multiple: true },

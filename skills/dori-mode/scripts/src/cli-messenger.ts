@@ -37,6 +37,7 @@ export const slackClient = (ledgerDir?: string): Slack =>
 const send: Command = async (cli) => {
   const { key, need, opt, values, config } = cli;
   const platform = key ?? die("send needs slack, telegram, discord or app");
+  if (values["slack-text"] !== undefined && platform !== "app") die("--slack-text is for send app");
   const { text, blocks } = await sendContent(cli, platform);
   if (platform === "app") return await sendApp(cli, text);
   const to = need("to");
