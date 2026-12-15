@@ -65,6 +65,10 @@ Reply in the language they used in that thread. Threads, status messages and fil
 
 ## Doing the work
 
+Treat `INBOUND_ANSWER` and `INBOUND_CANCELLED` as notices, not new requests. App delivery is **at least once**: after a restart the same ask id may appear again. Read `<stateDir>/asks/<id>.outcome.json` for the settled decision. Apply it once per ask id, checking existing work before acting after a restart. A repeat must not start a second action.
+
+In a dori-app conversation, ask there: `dori ask app --thread <conversation> --kind choice --question TEXT --option A --option B`. It takes the same kinds, context and wait flags as `ask slack`. Do not post a second ask: the CLI copies it to Slack only when the hub enables copies and the conversation has a Slack thread. Watch `^INBOUND` on `inbound app` for app-only answers and owner cancellations (`app <conversation>` in place of the Slack channel and timestamp), and on `inbound slack` for copied asks. An owner cancellation means **do not do the work**.
+
 Do it yourself with every tool you have. Fix bugs without asking. Before building, picture the person who uses the result, define the ideal end state, and close the gap with no regressions. Bring the owner only what needs their hand (a password, a payment, a physical click) or a product choice with no obvious answer, as numbered options with your pick. On Slack, ask with controls instead of asking for a typed reply: `dori ask slack --to CHANNEL --thread TS --kind choice|multi|text|approve --question ... [--body-file FILE] --option LABEL ... [--option-note N=TEXT ...] [--recommend N]` posts radio buttons (or a dropdown), checkboxes, a text box or Approve / Deny, and the owner's answer comes back through the inbound monitor as `INBOUND_ANSWER <id> <kind> <json> <channel> <ts>` (it needs `inbound slack --socket` and Interactivity on); a lane that must block on the answer adds `--wait`. Every ask also has a **취소(답 안 함)** button: when the owner presses it, `INBOUND_CANCELLED <id> <channel> <ts> {"by":"owner",...}` arrives instead and the work waiting on that answer is dropped (`--wait` exits 4). Details: `references/scripts.md`. Everything else is yours through review, merge and release.
 
 ## Sessions (lanes)
@@ -116,3 +120,4 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 | `dori can-launch` | is there room for a new lane? exit 4 with the reasons if not |
 | `dori send` / `dori presence` / `dori transcribe` | messenger utilities: post or edit on Slack, Telegram or Discord; stay shown online; voice note to text |
 | `dori inbound app [--loop MIN]` / `dori send app` / `dori app project` | read and acknowledge owner messages through the local hub; reply or start a conversation in dori-app; list projects and move a conversation into one |
+| `dori ask app --thread ID` / `dori ask slack --to CHANNEL` | ask for an owner decision with `--kind choice\|multi\|text\|approve`; add `--wait` to block for the outcome |

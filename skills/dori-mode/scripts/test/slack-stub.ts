@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 // first chat.update writes as cancelled before it answers: a cancel that lands while the controls are on their way.
 // $DORI_TEST_HANG names Web API methods (comma-separated) that take the call but never answer until it is aborted.
 // conversations.history lists the chat.postMessage calls already logged for that channel, as message 500.1.
-// $DORI_TEST_POST_500 makes chat.postMessage answer 500 (Slack may or may not have posted).
+// $DORI_TEST_POST_500 accepts the post into history before responding with HTTP 500.
 const log = process.env["DORI_TEST_FETCH_LOG"] ?? "";
 const refusal = process.env["DORI_TEST_REACTIONS_ERROR"];
 let limited = process.env["DORI_TEST_REACTIONS_429"] !== undefined;
@@ -44,7 +44,9 @@ const socketUrl = (): string => {
   return `ws://127.0.0.1:${server.port}`;
 };
 
+const localFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  if (String(input).startsWith("http://hub/lead/") && init && "unix" in init) return localFetch(input, init);
   const method = String(input).split("/").pop() ?? "";
   const raw = typeof init?.body === "string" ? init.body : "";
   const body = raw.startsWith("{") ? JSON.parse(raw) : Object.fromEntries(new URLSearchParams(raw));
@@ -57,8 +59,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (method === "auth.test") return answer({ ok: true, user_id: "U_DORI", bot_id: "B_DORI" });
   if (method === "bots.info") return answer({ ok: true, bot: { app_id: "A_DORI" } });
   if (method === "apps.connections.open") return answer({ ok: true, url: socketUrl() });
-  if (method === "conversations.replies") {
-    if (body.include_all_metadata === "true" && body.limit === "1") {
+  const threadHistory =
+    method === "conversations.replies" && body.include_all_metadata === "true" && body.oldest !== undefined;
+  if (method === "conversations.replies" && !threadHistory) {
+    if (body.include_all_metadata === "true") {
       const error = process.env["DORI_TEST_ROOT_ERROR"];
       if (error) return answer({ ok: false, error });
       const metadata = process.env["DORI_TEST_HUB_ROOT"] ? { event_type: "dori_app_message" } : undefined;
@@ -76,12 +80,17 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       ],
     });
   }
-  if (method === "conversations.history") {
+  if (method === "conversations.history" || threadHistory) {
     const posts = readFileSync(log, "utf8")
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l) as { method: string; body: Record<string, unknown> });
-    const mine = posts.filter((p) => p.method === "chat.postMessage" && p.body["channel"] === body.channel);
+    const mine = posts.filter(
+      (p) =>
+        p.method === "chat.postMessage" &&
+        p.body["channel"] === body.channel &&
+        (!threadHistory || p.body["thread_ts"] === body.ts),
+    );
     const found = mine.map((p) => ({
       ts: "500.1",
       user: "U_DORI",
@@ -95,10 +104,19 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
         messages: [{ ts: "490.1", user: "U_GUEST", text: "chatter" }],
         response_metadata: { next_cursor: "p2" },
       });
+    if (process.env["DORI_TEST_HISTORY_UNRELATED"])
+      return answer({ ok: true, messages: [{ ts: "490.1", user: "U_DORI", text: "Q" }] });
     return answer({ ok: true, messages: found });
   }
   if (method === "chat.postMessage" && process.env["DORI_TEST_POST_500"]) return new Response("{}", { status: 500 });
-  if (method === "chat.postMessage") return answer({ ok: true, channel: body.channel, ts: "500.1" });
+  if (method === "chat.postMessage") {
+    if (process.env["DORI_TEST_HOLD_POST"]) {
+      console.error("STUB_POST_ACCEPTED");
+      await Bun.stdin.text();
+    }
+    const receipt = process.env["DORI_TEST_POST_RECEIPT"];
+    return answer(receipt ? JSON.parse(receipt) : { ok: true, channel: body.channel, ts: "500.1" });
+  }
   const cancelFile = process.env["DORI_TEST_CANCEL_DURING_UPDATE"];
   if (method === "chat.update" && cancelFile && !existsSync(cancelFile))
     writeFileSync(cancelFile, JSON.stringify({ cancelled: true, at: "2026-12-09T08:00:00.000Z" }));

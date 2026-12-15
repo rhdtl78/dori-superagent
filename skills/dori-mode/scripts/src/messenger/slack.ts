@@ -5,6 +5,8 @@ import type { ThreadLedger } from "./thread-ledger.ts";
 
 export type SlackAuth = { readonly token: string; readonly cookie?: string };
 export type Posted = { readonly channel: string; readonly ts: string };
+export const isSlackTs = (value: unknown): value is string =>
+  typeof value === "string" && /^[1-9]\d*\.\d{1,6}$/.test(value);
 
 /**
  * Methods the Web API reads only from a form body: given JSON they answer `invalid_arguments` whatever the arguments

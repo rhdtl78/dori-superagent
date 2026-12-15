@@ -39,9 +39,15 @@ export const underLock = async <T>(
   dir: string,
   section: () => T | Promise<T>,
   load: () => Flock = defaultFlock,
+): Promise<T> => underFileLock(join(dir, ".lock"), section, load);
+
+export const underFileLock = async <T>(
+  file: string,
+  section: () => T | Promise<T>,
+  load: () => Flock = defaultFlock,
 ): Promise<T> => {
   const flock = load();
-  const fd = openSync(join(dir, ".lock"), "a");
+  const fd = openSync(file, "a");
   try {
     while (flock(fd, LOCK_EX | LOCK_NB) !== 0) await Bun.sleep(LOCK_POLL_MS);
     try {

@@ -1,6 +1,6 @@
 /**
  * Answers and owner cancels given outside Slack (`dori ask answer --via`, e.g. the owner's kiosk): settled once with the
- * surface recorded, never as a Slack user, then relayed by `dori inbound slack` with the line a click prints plus `via`.
+ * surface recorded, never as a Slack user, then relayed by the inbound for the posted place with the line a click prints plus `via`.
  */
 import { type Clock, iso } from "../run.ts";
 import { type AskAnswer, type AskOutcome, type AskRecord, isAskId, settledMessage } from "./slack-ask-blocks.ts";
@@ -28,7 +28,7 @@ const answerProblem = (ask: AskRecord, answer: AskAnswer): string | undefined =>
 
 /**
  * Settles an open, posted ask with an answer, or the owner's "cancel", given on another surface (`via`, e.g. a kiosk),
- * never as a Slack user: the outcome records the surface, and `dori inbound slack` relays it like a click. Throws
+ * never as a Slack user: the outcome records the surface, and inbound relays it like a click. Throws
  * AskAnswerError when the ask is unknown, not posted yet, already settled, or the answer does not fit it.
  */
 export const answerElsewhere = (
@@ -58,25 +58,35 @@ export const answerElsewhere = (
   return outcome;
 };
 
-/**
- * Relays outcomes settled by `answerElsewhere`: the INBOUND_ANSWER or INBOUND_CANCELLED line a click prints, its JSON
- * carrying `via`, then the message shown settled. The relayed marker is taken before the line, so two inbounds or a
- * restart never relay one outcome twice; a failed chat.update leaves it relayed and is noted, as with a click. An ask
- * marked but settled first by a click or the lead's cancel (no `via`) is closed silently, and one marked but not
- * settled yet waits for the next tick.
- */
-export const relayAnswersElsewhere = (deps: Omit<AskDeps, "ownerId">) => async (): Promise<void> => {
+type AppRelay = Pick<AskDeps, "store" | "clock"> & { print: (line: string) => Promise<void> };
+
+/** App relay is at-least-once: a crash after stdout but before the receipt replays the same ask id on restart.
+ * The lead reads its settled outcome and applies that decision once, even when it sees the notice twice. */
+export const relayAnswersElsewhere = (deps: Omit<AskDeps, "ownerId"> | AppRelay) => async (): Promise<void> => {
+  const appInbound = !("slack" in deps);
   for (const id of deps.store.unrelayed()) {
     const ask = deps.store.read(id);
+    if (!ask?.posted || ask.copyPending === true || (ask.posted.channel === "app") !== appInbound) continue;
     const outcome = deps.store.outcome(id);
-    if (!ask?.posted || !outcome) continue;
-    if (!deps.store.markRelayed(id, iso(deps.clock))) continue;
-    if (outcome.via === undefined) continue;
-    deps.print(
+    if (!outcome) continue;
+    if (outcome.via === undefined) {
+      deps.store.markRelayed(id, iso(deps.clock));
+      continue;
+    }
+    const line =
       "answer" in outcome
         ? askAnswerLine(ask, ask.posted, { ...outcome.answer, via: outcome.via })
-        : askCancelledLine(ask, ask.posted, outcome.via),
-    );
+        : askCancelledLine(ask, ask.posted, outcome.via);
+    if (appInbound) {
+      await deps.store.withLock(id, async () => {
+        if (deps.store.relayed(id) || deps.store.read(id)?.posted?.channel !== "app") return;
+        await deps.print(line);
+        deps.store.markRelayed(id, iso(deps.clock));
+      });
+      continue;
+    }
+    if (!deps.store.markRelayed(id, iso(deps.clock))) continue;
+    deps.print(line);
     await deps.slack
       .call("chat.update", { ...ask.posted, ...settledMessage(ask, outcome) })
       .catch((e: unknown) =>

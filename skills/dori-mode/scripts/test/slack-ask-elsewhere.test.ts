@@ -69,6 +69,31 @@ test("an answer from another surface is stored with via, in option order, and re
   expect(JSON.stringify(first.calls[0]?.params["blocks"])).not.toContain("<@");
 });
 
+test("app inbound rechecks a stale fallback place when repair promoted the ask to Slack", async () => {
+  const store = new AskStore(state.dir);
+  const stale = ask({ app: { threadId: 7 }, posted: { channel: "app", ts: "7" }, copyPending: "unconfirmed" });
+  store.reserve(stale);
+  store.markPosted("m1", { channel: "D1", ts: "500.1" });
+  answerElsewhere(store, "m1", "cancel", "app-qa", fakeClock(AT));
+  const reader = new AskStore(state.dir);
+  reader.read = () => {
+    reader.read = store.read.bind(store);
+    return stale;
+  };
+  const lines: string[] = [];
+  await relayAnswersElsewhere({
+    store: reader,
+    clock: fakeClock(AT),
+    print: async (line) => {
+      lines.push(line);
+    },
+  })();
+  expect(lines).toEqual([]);
+  const owner = relayer(store);
+  await owner.relay();
+  expect(owner.lines).toEqual(['INBOUND_CANCELLED m1 D1 500.1 {"by":"owner","via":"app-qa"}']);
+});
+
 test("a settled, unposted or unknown ask and an answer outside the ask's options are refused without settling", () => {
   const store = new AskStore(state.dir);
   const clock = fakeClock(AT);
