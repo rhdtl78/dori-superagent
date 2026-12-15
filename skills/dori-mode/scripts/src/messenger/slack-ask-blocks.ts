@@ -33,7 +33,7 @@ export const askProblem = (spec: AskSpec): string | undefined => {
   const questionMax = slackBodyOf(spec) === undefined ? MAX_QUESTION : MAX_QUESTION - 2;
   if (spec.question.length > questionMax) return `--question is longer than ${questionMax} characters`;
   if (spec.allowOther && kind !== "choice") return "--allow-other is for --kind choice only";
-  const body = spec.body === undefined ? undefined : bodyProblem(spec.body);
+  const body = spec.body === undefined || spec.slackBody !== undefined ? undefined : bodyProblem(spec.body);
   if (body) return `--body: ${body}`;
   const slackBody = spec.slackBody === undefined ? undefined : bodyProblem(spec.slackBody);
   if (slackBody) return `--slack-body: ${slackBody}`;
