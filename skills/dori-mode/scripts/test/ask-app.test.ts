@@ -168,6 +168,10 @@ test("an unconfirmed copy never deletes or reposts the already published app ask
   expect(result.err).toContain("Slack copy unconfirmed");
   expect(stored().posted).toEqual(place);
   expect(await run([...answer, "--choice", "A"])).toEqual(ok("ANSWERED a\n"));
+  expect((await slackInbound()).out).not.toContain("INBOUND_ANSWER");
+  expect(await inbound()).toEqual(ok(`${ready}INBOUND_ANSWER a choice {"choice":"A","via":"app-qa"} app 7\n`));
+  expect(await inbound()).toEqual(ok(ready));
+  expect((await slackInbound()).out).not.toContain("INBOUND_ANSWER");
   expect(calls("chat.postMessage")).toHaveLength(1);
   expect(calls("chat.update")).toEqual([]);
 });

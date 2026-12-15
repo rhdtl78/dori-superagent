@@ -49,9 +49,9 @@ export const askInput = async (cli: Cli) => {
   return { spec, timeoutS };
 };
 
-type Target = Pick<AskRecord, "threadTs" | "app" | "posted"> & { channel: string };
+export type AskTarget = Pick<AskRecord, "threadTs" | "app" | "posted" | "copyPending"> & { channel: string };
 
-export const askTarget = async ({ key, need, opt, values }: Cli): Promise<Target> => {
+export const askTarget = async ({ key, need, opt, values }: Cli): Promise<AskTarget> => {
   if (key === "slack") {
     const channel = need("to");
     const threadTs =
@@ -66,6 +66,6 @@ export const askTarget = async ({ key, need, opt, values }: Cli): Promise<Target
   const app = { threadId };
   const posted = { channel: "app", ts: String(threadId) };
   return slackCopy && slack
-    ? { app, posted, channel: slack.channel, threadTs: slack.rootTs }
+    ? { app, posted, channel: slack.channel, threadTs: slack.rootTs, copyPending: true }
     : { app, posted, channel: "app" };
 };

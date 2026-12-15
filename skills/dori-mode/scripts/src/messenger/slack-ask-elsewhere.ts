@@ -60,28 +60,32 @@ export const answerElsewhere = (
 
 type AppRelay = Pick<AskDeps, "store" | "clock"> & { print: (line: string) => Promise<void> };
 
-/**
- * Relays outcomes settled by `answerElsewhere`: the INBOUND_ANSWER or INBOUND_CANCELLED line a click prints, its JSON
- * carrying `via`, then the message shown settled. The relayed marker is taken before the line, so two inbounds or a
- * restart never relay one outcome twice; a failed chat.update leaves it relayed and is noted, as with a click. An ask
- * marked but settled first by a click or the lead's cancel (no `via`) is closed silently, and one marked but not
- * settled yet waits for the next tick.
- */
+/** The kernel drops the app writer's claim on failure or exit. Only a completed write leaves a durable receipt. */
 export const relayAnswersElsewhere = (deps: Omit<AskDeps, "ownerId"> | AppRelay) => async (): Promise<void> => {
   const appInbound = !("slack" in deps);
   for (const id of deps.store.unrelayed()) {
     const ask = deps.store.read(id);
-    if (!ask?.posted || (ask.posted.channel === "app") !== appInbound) continue;
+    if (!ask?.posted || ask.copyPending || (ask.posted.channel === "app") !== appInbound) continue;
     const outcome = deps.store.outcome(id);
     if (!outcome) continue;
-    if (!deps.store.markRelayed(id, iso(deps.clock))) continue;
-    if (outcome.via === undefined) continue;
-    await deps.print(
+    if (outcome.via === undefined) {
+      deps.store.markRelayed(id, iso(deps.clock));
+      continue;
+    }
+    const line =
       "answer" in outcome
         ? askAnswerLine(ask, ask.posted, { ...outcome.answer, via: outcome.via })
-        : askCancelledLine(ask, ask.posted, outcome.via),
-    );
-    if (appInbound) continue;
+        : askCancelledLine(ask, ask.posted, outcome.via);
+    if (appInbound) {
+      await deps.store.withLock(id, async () => {
+        if (deps.store.relayed(id)) return;
+        await deps.print(line);
+        deps.store.markRelayed(id, iso(deps.clock));
+      });
+      continue;
+    }
+    if (!deps.store.markRelayed(id, iso(deps.clock))) continue;
+    deps.print(line);
     await deps.slack
       .call("chat.update", { ...ask.posted, ...settledMessage(ask, outcome) })
       .catch((e: unknown) =>

@@ -19,19 +19,17 @@ import { ThreadLedger } from "./messenger/thread-ledger.ts";
 import { realTimers } from "./messenger/typing.ts";
 import { transcribe, TranscriptionError } from "./messenger/voice.ts";
 import { realClock, run } from "./run.ts";
-import { slackAppToken } from "./slack-token.ts";
+import { slackAppToken, TokenFileError } from "./slack-token.ts";
 
 /** Messenger errors are one line, never a stack. */
-export const messengerErrors = [MessengerError, UnsafeMessageError, TranscriptionError] as const;
-
-const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)";
+export const messengerErrors = [MessengerError, UnsafeMessageError, TranscriptionError, TokenFileError] as const;
 
 /** The Slack client; given a state dir, its posts are recorded in the thread ledger, so replies there reach inbound. */
 export const slackClient = (ledgerDir?: string): Slack =>
   new Slack(
     fetchHttp,
     realClock,
-    slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN)),
+    slackAuth(envSlackToken()),
     undefined,
     ledgerDir === undefined ? undefined : new ThreadLedger(`${ledgerDir}/slack-threads.json`),
   );
@@ -79,7 +77,7 @@ const send: Command = async (cli) => {
 const presence: Command = async ({ key }) => {
   if (key === "slack") {
     const auth = {
-      token: envSlackToken() ?? die(NO_SLACK_TOKEN),
+      token: envSlackToken(),
       cookie:
         process.env["DORI_SLACK_COOKIE"] ??
         die("DORI_SLACK_COOKIE is not set (user-token presence needs the d cookie)"),
@@ -193,7 +191,8 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   if (values["socket"] && key !== "slack") die("--socket is for slack only");
   if (key === "app") {
     const print = async (line: string) => {
-      await Bun.write(Bun.stdout, `${line}\n`);
+      const text = `${line}\n`;
+      if ((await Bun.write(Bun.stdout, text)) !== Buffer.byteLength(text)) throw new Error("short app stdout write");
     };
     const relay = relayAnswersElsewhere({ store: new AskStore(config.stateDir), clock: realClock, print });
     return await appInboundLoop(new AppHub(), minutes, print, undefined, relay);

@@ -1,12 +1,8 @@
-/**
- * `dori ask` state and answers. A question is `asks/<id>.json` in the state dir; its outcome (answer or cancel) is
- * `asks/<id>.outcome.json`, created once by a hard link, so a double click, a redelivered envelope or a cancel racing
- * an answer settles it exactly once, across processes too. `--wait` and the inbound watch meet at that file. The
- * question file is reserved the same way before the message is posted, so two asks never share an id.
- */
+/** Hard links reserve each ask and settle its outcome once across clicks, cancellations and waiting processes. */
 import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { underFileLock } from "../heavy-lock.ts";
 import { type Clock, iso } from "../run.ts";
 import {
   type AskAnswer,
@@ -63,13 +59,18 @@ export class AskStore {
     return createOnce(this.file(ask.id, ".json"), ask);
   }
 
-  /** Records where the reserved question was posted; replaced whole by rename, so a reader never sees half. */
+  withLock<T>(id: string, action: () => Promise<T>): Promise<T> {
+    mkdirSync(this.dir, { recursive: true });
+    return underFileLock(this.file(id, ".lock"), action);
+  }
+
+  /** Finalize the place and clear the pending flag in one rename; only then may inbound claim an answer. */
   markPosted(id: string, posted: AskPlace): void {
     const file = this.file(id, ".json");
     const ask = readJson<AskRecord>(file);
     if (!ask) throw new Error(`ask ${id} is not reserved`);
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ ...ask, posted }, null, 1));
+    writeFileSync(tmp, JSON.stringify({ ...ask, posted, copyPending: undefined }, null, 1));
     renameSync(tmp, file);
   }
 
@@ -90,7 +91,10 @@ export class AskStore {
     return readJson<AskOutcome>(this.file(id, ".outcome.json"));
   }
 
-  /** True for the one caller that first marks an answer given outside Slack as relayed, across processes too. */
+  relayed(id: string): boolean {
+    return readJson(this.file(id, ".relayed")) !== undefined;
+  }
+
   markRelayed(id: string, at: string): boolean {
     return createOnce(this.file(id, ".relayed"), { at });
   }

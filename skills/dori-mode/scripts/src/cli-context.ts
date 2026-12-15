@@ -4,7 +4,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import type { SlackAuth } from "./messenger/slack.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { runtimesOf } from "./run.ts";
-import { slackToken } from "./slack-token.ts";
+import { slackToken, TokenFileError } from "./slack-token.ts";
 
 export const die = (message: string, code = 1): never => {
   console.error(message);
@@ -17,13 +17,11 @@ export const slackAuth = (token: string): SlackAuth => {
   return { token, ...(cookie !== undefined ? { cookie } : {}) };
 };
 
-/** The Slack token from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names; a bad token file is refused. */
-export const envSlackToken = (): string | undefined => {
-  try {
-    return slackToken();
-  } catch (e) {
-    return die(e instanceof Error ? e.message : String(e));
-  }
+/** Throw rather than exit so an optional Slack copy can fail without losing the primary app ask. */
+export const envSlackToken = (): string => {
+  const token = slackToken();
+  if (!token) throw new TokenFileError("DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)");
+  return token;
 };
 
 export const every = async (minutes: number, tick: () => Promise<void>): Promise<void> => {

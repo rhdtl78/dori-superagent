@@ -1,5 +1,5 @@
-import { askInput, askTarget } from "./cli-ask-input.ts";
-import { type Cli, type Command, die } from "./cli-context.ts";
+import { type AskTarget, askInput, askTarget } from "./cli-ask-input.ts";
+import { type Command, die } from "./cli-context.ts";
 import { MessengerError, type RetryPolicy } from "./messenger/http.ts";
 import { slackClient } from "./cli-messenger.ts";
 import {
@@ -15,7 +15,7 @@ import {
 } from "./messenger/slack-ask-blocks.ts";
 import { AskStore, waitForOutcome } from "./messenger/slack-ask.ts";
 import { AskAnswerError, answerElsewhere } from "./messenger/slack-ask-elsewhere.ts";
-import type { Slack } from "./messenger/slack.ts";
+import { isSlackTs, type Slack } from "./messenger/slack.ts";
 import { ThreadLedger } from "./messenger/thread-ledger.ts";
 import { iso, realClock } from "./run.ts";
 
@@ -58,19 +58,35 @@ const repair: Command = async ({ positionals, opt, config }) => {
   const id = positionals[1] ?? die("ask repair needs the ask id");
   if (!isAskId(id)) die(`not an ask id: ${id}`);
   const store = new AskStore(config.stateDir);
-  const ask = store.read(id) ?? die(`no stored question ${id}`);
-  if (ask.posted?.channel === "app") return console.log(`REPAIRED ${id} ${ask.posted.ts}`);
+  const recover = async () => {
+    const ask = store.read(id) ?? die(`no stored question ${id}`);
+    const posted = await repairPlace(store, ask, config.stateDir, opt("to"));
+    console.log(`REPAIRED ${id} ${posted.ts}`);
+  };
+  // Wait for a live poster and re-read its result; a killed poster leaves the pending record but not the lock.
+  const initial = store.read(id) ?? die(`no stored question ${id}`);
+  return initial.copyPending ? store.withLock(id, recover) : recover();
+};
+
+const repairPlace = async (store: AskStore, ask: AskRecord, stateDir: string, to?: string): Promise<AskPlace> => {
+  const { id } = ask;
+  if (ask.posted?.channel === "app" && !ask.copyPending) return ask.posted;
   const slack = slackClient();
   let posted = ask.posted;
-  if (!posted) {
-    const channel = ask.channel ?? opt("to") ?? die(`ask ${id} does not record its channel; give --to CHANNEL`);
+  if (!posted || ask.copyPending) {
+    const channel = ask.channel ?? to ?? die(`ask ${id} does not record its channel; give --to CHANNEL`);
     const found = await findQuestion(slack, ask, channel);
+    if (!found && posted?.channel === "app") {
+      store.markPosted(id, posted);
+      console.error(`dori ask: no Slack copy found for ${id}; keeping the app question`);
+      return posted;
+    }
     if (!found) return die(`ask ${id} is not in Slack: nothing was posted; ask again with another --id`);
     posted = { channel, ts: found };
     store.markPosted(id, posted);
   }
-  await finish(slack, config.stateDir, store, ask, posted, ask.threadTs);
-  console.log(`REPAIRED ${id} ${posted.ts}`);
+  await finish(slack, stateDir, store, ask, posted, ask.threadTs);
+  return posted;
 };
 
 type Listed = {
@@ -100,9 +116,13 @@ const findQuestion = async (slack: Slack, ask: AskRecord, channel: string): Prom
       ...(cursor ? { cursor } : {}),
     };
     const page = await timed(slack, method, params);
-    for (const m of (page["messages"] ?? []) as Listed[]) {
-      if (m.metadata?.event_type === ASK_EVENT && m.metadata.event_payload?.ask_id === ask.id) return m.ts;
-      if (!m.metadata && m.user === bot && m.text === ask.question) byText.push(m.ts);
+    if (!Array.isArray(page["messages"])) die(`ask ${ask.id}: invalid Slack history`);
+    for (const m of page["messages"] as Listed[]) {
+      if (m.metadata?.event_type === ASK_EVENT && m.metadata.event_payload?.ask_id === ask.id) {
+        if (!isSlackTs(m.ts)) die(`ask ${ask.id}: invalid Slack message timestamp`);
+        return m.ts;
+      }
+      if (!ask.app && !m.metadata && m.user === bot && m.text === ask.question) byText.push(m.ts);
     }
     cursor = (page["response_metadata"] as { next_cursor?: string } | undefined)?.next_cursor || undefined;
   } while (cursor);
@@ -154,26 +174,28 @@ const answer: Command = async ({ positionals, strings, need, values, config }) =
   console.log(cancelling ? `CANCELLED ${id}` : `ANSWERED ${id}`);
 };
 
-const post = async (cli: Cli, spec: AskSpec, store: AskStore): Promise<AskPlace> => {
-  const target = await askTarget(cli);
+const post = async (stateDir: string, spec: AskSpec, store: AskStore, target: AskTarget): Promise<AskPlace> => {
   const { channel, threadTs } = target;
-  const destination = target.posted && channel === "app" ? { local: target.posted } : { slack: slackClient() };
+  let slack = target.posted ? undefined : slackClient();
   if (!store.reserve({ ...spec, ...target, askedAt: iso(realClock) }))
     die(`ask ${spec.id} already exists; pick another --id`);
-  if (destination.local) return destination.local;
-  const { slack } = destination;
+  if (target.posted && !target.copyPending) return target.posted;
   // The question goes out without controls; they are added once its place is on disk, so no click can come first.
   let reply: Record<string, unknown>;
   try {
+    slack ??= slackClient();
     reply = await timed(
       slack,
       "chat.postMessage",
       { channel, ...askPlaceholder(spec), ...(threadTs ? { thread_ts: threadTs } : {}) },
       ONCE,
     );
+    if (target.posted && (reply["channel"] !== channel || !isSlackTs(reply["ts"])))
+      throw new Error("invalid Slack copy receipt");
   } catch (e) {
     // The owner may already have answered in the app. A failed copy must never release that ask.
     if (target.posted) {
+      store.markPosted(spec.id, target.posted);
       console.error(`dori ask: ${spec.id} is in the app; Slack copy unconfirmed (${errorText(e)})`);
       return target.posted;
     }
@@ -186,7 +208,7 @@ const post = async (cli: Cli, spec: AskSpec, store: AskStore): Promise<AskPlace>
   }
   const posted = { channel: String(reply["channel"] ?? channel), ts: String(reply["ts"]) };
   store.markPosted(spec.id, posted);
-  await finish(slack, cli.config.stateDir, store, spec, posted, threadTs);
+  await finish(slack, stateDir, store, spec, posted, threadTs);
   return posted;
 };
 
@@ -198,7 +220,9 @@ const ask: Command = async (cli) => {
   if (key !== "slack" && key !== "app") die("ask needs app, slack, answer, cancel or repair");
   const { spec, timeoutS } = await askInput(cli);
   const store = new AskStore(config.stateDir);
-  const posted = await post(cli, spec, store);
+  const target = await askTarget(cli);
+  const publish = () => post(config.stateDir, spec, store, target);
+  const posted = target.copyPending ? await store.withLock(spec.id, publish) : await publish();
   console.log(`ASKED ${spec.id} ${posted.ts}`);
   if (values["wait"] !== true) return;
   const outcome = await waitForOutcome(store, spec.id, realClock, timeoutS === undefined ? undefined : timeoutS * 1000);

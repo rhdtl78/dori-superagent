@@ -38,6 +38,7 @@ export const askCli = () => {
         DORI_TEST_FETCH_LOG: join(state.dir, "fetch.jsonl"),
         ...extra,
       },
+      stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
     });

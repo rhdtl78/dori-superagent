@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { guardText, MessengerError } from "./http.ts";
+import { isSlackTs } from "./slack.ts";
 
 /** A conversation's project as the lead names it: p<id>, or - for a project-less conversation. */
 export type ProjectRef = `p${number}` | "-";
@@ -118,11 +119,7 @@ export class AppHub {
       !positive(id) ||
       !isRef(reply.project) ||
       (slack !== null &&
-        (typeof slack?.channel !== "string" ||
-          !/^\S+$/.test(slack.channel) ||
-          slack.channel === "app" ||
-          typeof slack.rootTs !== "string" ||
-          !/^\S+$/.test(slack.rootTs)))
+        (typeof slack?.channel !== "string" || !/^[CDG][A-Z0-9]+$/.test(slack.channel) || !isSlackTs(slack.rootTs)))
     )
       throw new MessengerError("app: invalid conversation", status);
     return { id, project: reply.project, slack };
