@@ -98,11 +98,19 @@ test("repair never adopts an unrelated message with the same text", async () => 
   await proc.exited;
   const repaired = await run(["ask", "repair", "a"], { DORI_TEST_HISTORY_UNRELATED: "1" });
   expect(repaired.err).toContain("no Slack copy found");
-  expect(repaired.out).toBe("REPAIRED a 7\n");
+  expect(repaired).toMatchObject({ code: 1, out: "" });
+  expect(store.read("a")?.copyPending).toBe("unconfirmed");
   expect(calls("auth.test")).toEqual([]);
   expect(calls("chat.update")).toEqual([]);
   expect((await run([...answer, "--text", "A"])).code).toBe(0);
   expect((await run(inbound)).out).toBe(`${ready}${line} app 7\n`);
+  const repair = ["ask", "repair", "a"];
+  expect((await run(repair, { DORI_TEST_UPDATE_ERROR: "failed" })).code).toBe(1);
+  expect(store.read("a")).toMatchObject({ posted: local, settledCopy: copy, copyPending: "unconfirmed" });
+  expect((await run(repair)).out).toBe("REPAIRED a 500.1\n");
+  expect(store.read("a")?.copyPending).toBeUndefined();
+  expect(calls("conversations.replies")).toHaveLength(2);
+  expect(calls("chat.update").at(-1)).toMatchObject({ ...copy, text: "Q (answered: A)" });
 });
 
 test("a rejected app stdout write leaves no receipt and a healthy restart delivers once", async () => {

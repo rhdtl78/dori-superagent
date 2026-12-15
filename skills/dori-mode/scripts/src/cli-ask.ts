@@ -70,25 +70,30 @@ const repair: Command = async ({ positionals, opt, config }) => {
 
 const repairPlace = async (store: AskStore, ask: AskRecord, stateDir: string, to?: string): Promise<AskPlace> => {
   const { id } = ask;
-  let posted = ask.settledCopy ?? ask.posted;
+  let relay = ask.posted;
+  let posted = ask.settledCopy ?? relay;
   if (posted?.channel === "app" && !ask.copyPending) return posted;
   const slack = slackClient();
-  if (!posted || ask.copyPending) {
+  if (!posted || posted.channel === "app") {
     const channel = ask.channel ?? to ?? die(`ask ${id} does not record its channel; give --to CHANNEL`);
     const found = await findQuestion(slack, ask, channel);
     if (!found && posted?.channel === "app") {
-      store.markPosted(id, posted);
-      console.error(`dori ask: no Slack copy found for ${id}; keeping the app question`);
-      return posted;
+      // History can lag acceptance. Release the app relay without abandoning the lookup.
+      if (ask.copyPending === true) store.markPosted(id, posted, { copyPending: "unconfirmed" });
+      return die(`no Slack copy found yet for ${id}; the app ask remains available; retry dori ask repair ${id}`);
     }
     if (!found) return die(`ask ${id} is not in Slack: nothing was posted; ask again with another --id`);
     posted = { channel, ts: found };
     // An app outcome may already be on stdout, even without a receipt. Restore Slack without moving its relay.
-    if (ask.copyPending === "unconfirmed" && ask.posted && store.outcome(id))
-      store.markPosted(id, ask.posted, { settledCopy: posted });
-    else store.markPosted(id, posted);
+    if (ask.copyPending === "unconfirmed" && relay && store.outcome(id))
+      store.markPosted(id, relay, { settledCopy: posted, copyPending: "unconfirmed" });
+    else {
+      relay = posted;
+      store.markPosted(id, posted, ask.copyPending ? { copyPending: "unconfirmed" } : {});
+    }
   }
   await finish(slack, stateDir, store, ask, posted, ask.threadTs);
+  if (ask.copyPending && relay) store.markPosted(id, relay);
   return posted;
 };
 

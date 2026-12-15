@@ -8,22 +8,8 @@ const { dori, calls, file } = askCli();
 const slack = { channel: "C1", rootTs: "100.1" };
 const thread = { id: 7, project: "p8", slack } as const;
 const place = { channel: "app", ts: "7" };
-const ask = [
-  "ask",
-  "app",
-  "--thread",
-  "7",
-  "--id",
-  "a",
-  "--kind",
-  "choice",
-  "--question",
-  "Q",
-  "--option",
-  "A",
-  "--option",
-  "B",
-];
+const options = ["--option", "A", "--option", "B"];
+const ask = ["ask", "app", "--thread", "7", "--id", "a", "--kind", "choice", "--question", "Q", ...options];
 const answer = ["ask", "answer", "a", "--via", "app-qa"];
 const ready = "INBOUND_READY app\n";
 const stored = () => JSON.parse(readFileSync(file("asks/a.json"), "utf8"));
@@ -183,22 +169,43 @@ test("an unconfirmed copy never deletes or reposts the already published app ask
   expect(calls("chat.postMessage")).toHaveLength(1);
 });
 
-test("repair finds an accepted HTTP 500 copy by metadata and restores its controls without reposting", async () => {
+test.each(["HTTP 500", "timeout"])("repair retries a history miss after %s and restores controls", async (mode) => {
   config = { slackCopy: true };
-  const result = await run(ask, { ...token, DORI_TEST_POST_500: "1" });
+  const failure = mode === "HTTP 500" ? { DORI_TEST_POST_500: "1" } : { DORI_TEST_HANG: "chat.postMessage" };
+  const result = await run(ask, { ...token, ...failure, DORI_ASK_SLACK_TIMEOUT_MS: "300" });
   expect(result.out).toBe("ASKED a 7\n");
   expect(result.err).toContain("dori ask repair a");
-  expect((await run(["ask", "repair", "a"])).code).toBe(1);
-  expect(await run(["ask", "repair", "a"], token)).toEqual(ok("REPAIRED a 500.1\n"));
+  const repair = ["ask", "repair", "a"];
+  expect((await run(repair)).code).toBe(1);
+  const miss = await run(repair, { ...token, DORI_TEST_HISTORY_UNRELATED: "1" });
+  expect(stored()).toMatchObject({ posted: place, copyPending: "unconfirmed" });
+  expect(miss).toMatchObject({ code: 1, out: "" });
+  expect(miss.err).toContain("no Slack copy found yet");
+  expect(miss.err).toContain("retry dori ask repair a");
+  expect(calls("chat.update")).toEqual([]);
+  expect(await run(repair, token)).toEqual(ok("REPAIRED a 500.1\n"));
   expect(calls("auth.test")).toEqual([]);
-  expect(calls("conversations.replies")).toMatchObject([{ channel: "C1", ts: "100.1", include_all_metadata: "true" }]);
+  const lookup = { channel: "C1", ts: "100.1", include_all_metadata: "true" };
+  expect(calls("conversations.replies")).toMatchObject([lookup, lookup]);
   expect(calls("chat.postMessage")).toHaveLength(1);
+  expect(calls("chat.update")).toMatchObject([{ channel: "C1", ts: "500.1" }]);
   expect(JSON.stringify(calls("chat.update"))).toContain("dori_ask:a:cancel");
   expect(stored().posted).toEqual({ channel: "C1", ts: "500.1" });
   expect(stored().copyPending).toBeUndefined();
   expect((await run([...answer, "--choice", "A"])).code).toBe(0);
   expect(await inbound()).toEqual(ok(ready));
   expect((await slackInbound()).out).toContain('INBOUND_ANSWER a choice {"choice":"A","via":"app-qa"} C1 500.1');
+});
+
+test("failed controls on a recovered open copy retry the recorded place without a new lookup", async () => {
+  config = { slackCopy: true };
+  expect((await run(ask, { ...token, DORI_TEST_POST_500: "1" })).out).toBe("ASKED a 7\n");
+  const repair = ["ask", "repair", "a"];
+  expect((await run(repair, { ...token, DORI_TEST_UPDATE_ERROR: "failed" })).code).toBe(1);
+  expect(stored()).toMatchObject({ posted: { channel: "C1", ts: "500.1" }, copyPending: "unconfirmed" });
+  expect(await run(repair, token)).toEqual(ok("REPAIRED a 500.1\n"));
+  expect(stored().copyPending).toBeUndefined();
+  expect(calls("conversations.replies")).toHaveLength(1);
 });
 
 test("repair and lead cancellation still update a copied ask at its Slack place", async () => {
