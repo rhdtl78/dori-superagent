@@ -101,6 +101,20 @@ test("a symlinked private key counts, and a link that points nowhere does not", 
   expect(verdicts()["git-push"]).toBe("missing");
 });
 
+test("a credential helper that is configured but empty is not push credentials, a named one is", () => {
+  unlinkSync(join(home, ".ssh/id_ed25519"));
+  writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = A\n\temail = a@b.c\n[credential]\n\thelper =\n");
+  expect(verdicts()["git-push"]).toBe("missing");
+  writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = A\n\temail = a@b.c\n[credential]\n\thelper = store\n");
+  expect(verdicts()["git-push"]).toBe("ok");
+});
+
+test("a private key the lane cannot read is not push credentials", () => {
+  if (process.getuid?.() === 0) return;
+  chmodSync(join(home, ".ssh/id_ed25519"), 0o000);
+  expect(verdicts()["git-push"]).toBe("missing");
+});
+
 test("a tool the lane asks for that is not installed is missing", () => {
   expect(verdicts({ needs: ["no-such-tool-xyz"] })["tool:no-such-tool-xyz"]).toBe("missing");
 });

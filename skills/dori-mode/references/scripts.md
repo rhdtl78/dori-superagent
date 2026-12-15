@@ -83,7 +83,7 @@ The lane never gets the Slack token itself: on hc every env value is a command-l
 |---|---|
 | `omo`, `git`, `hc` on `PATH` (plus each `--needs` tool: `gh`, `glab`, `gcloud`) | install them, or add their directory to `machines.<name>.pathDirs` |
 | omo login (`~/.omo/agent/auth.json` exists) | run omo there once and sign in with that machine's own subscription |
-| git `user.name` and `user.email`, and push credentials (a credential helper or a non-empty ssh private key (a symlink to one counts); a `.pub` file, an empty file, a directory or a dangling link does not) | set them there; the footer's `repoIdentities` still apply per commit |
+| git `user.name` and `user.email`, and push credentials (a credential helper or a readable, non-empty ssh private key (a symlink to one counts); a `.pub` file, an empty or unreadable file, a directory, a dangling link or a helper set to the empty string does not) | set them there; the footer's `repoIdentities` still apply per commit |
 | the lane's `cwd` | clone the repository at the mapped path |
 | the lead terminal `<leadMachine>/<leadPane>` (that exact address) visible in the machine's `hc ls`, and `hc exec --on <leadMachine>` able to run this CLI | join the machines in one mesh |
 
