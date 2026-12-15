@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type PreflightInput, preflightScript } from "../src/remote-preflight.ts";
@@ -82,6 +82,22 @@ test("a public ssh key alone is not push credentials", () => {
 
 test("an empty private key file is not push credentials", () => {
   writeFileSync(join(home, ".ssh/id_ed25519"), "");
+  expect(verdicts()["git-push"]).toBe("missing");
+});
+
+test("a directory named like a key is not push credentials", () => {
+  unlinkSync(join(home, ".ssh/id_ed25519"));
+  mkdirSync(join(home, ".ssh/id_ed25519"));
+  expect(verdicts()["git-push"]).toBe("missing");
+});
+
+test("a symlinked private key counts, and a link that points nowhere does not", () => {
+  const target = join(state.dir, "elsewhere-key");
+  writeFileSync(target, "private");
+  unlinkSync(join(home, ".ssh/id_ed25519"));
+  symlinkSync(target, join(home, ".ssh/id_rsa"));
+  expect(verdicts()["git-push"]).toBe("ok");
+  unlinkSync(target);
   expect(verdicts()["git-push"]).toBe("missing");
 });
 
