@@ -27,7 +27,7 @@ export const preflightScript = (p: PreflightInput): string =>
     `[ -d ${shellQuote(p.cwd)} ] && echo "ok cwd" || echo "missing cwd"`,
     `[ -s "$HOME/.omo/agent/auth.json" ] && echo "ok login" || echo "missing login"`,
     `{ git config --global user.name >/dev/null && git config --global user.email >/dev/null; } && echo "ok git-identity" || echo "missing git-identity"`,
-    `{ git config --get credential.helper >/dev/null || ls "$HOME"/.ssh/id_* 2>/dev/null | grep -qv '\\.pub$'; } && echo "ok git-push" || echo "missing git-push"`,
+    `{ git config --get credential.helper >/dev/null || find "$HOME/.ssh" -maxdepth 1 -name 'id_*' ! -name '*.pub' -size +0c 2>/dev/null | grep -q .; } && echo "ok git-push" || echo "missing git-push"`,
     p.leadPane
       ? `hc ls --json 2>/dev/null | grep -Fq ${shellQuote(`"address":"${p.leadMachine}/${p.leadPane}"`)} && echo "ok lead" || echo "missing lead"`
       : `echo "missing lead-pane"`,
@@ -53,7 +53,7 @@ const advice = (m: string, p: PreflightInput, check: string): string => {
     cwd: `${p.cwd} does not exist on ${m}: clone the repository there at the same path under that home`,
     login: `omo has no login on ${m}: run omo there once and sign in with that machine's own subscription (nothing is copied from this host)`,
     "git-identity": `git has no global user.name and user.email on ${m}: set them there`,
-    "git-push": `${m} has neither a git credential helper nor an ssh private key: set up push credentials there (nothing is copied from this host)`,
+    "git-push": `${m} has neither a git credential helper nor a non-empty ssh private key: set up push credentials there (nothing is copied from this host)`,
     lead: `${m} does not see the lead terminal ${p.leadMachine}/${p.leadPane} in its mesh: join the machines or fix leadMachine and leadPane`,
     "lead-pane": "leadPane is not set in the config, so a lane has no terminal to report to",
     "lead-cli": `${m} cannot run the dori CLI on ${p.leadMachine} through hc exec: check the mesh link and that ${p.leadCli.join(" ")} runs there`,

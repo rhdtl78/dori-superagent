@@ -80,6 +80,11 @@ test("a public ssh key alone is not push credentials", () => {
   expect(verdicts()["git-push"]).toBe("missing");
 });
 
+test("an empty private key file is not push credentials", () => {
+  writeFileSync(join(home, ".ssh/id_ed25519"), "");
+  expect(verdicts()["git-push"]).toBe("missing");
+});
+
 test("a tool the lane asks for that is not installed is missing", () => {
   expect(verdicts({ needs: ["no-such-tool-xyz"] })["tool:no-such-tool-xyz"]).toBe("missing");
 });
