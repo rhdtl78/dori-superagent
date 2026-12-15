@@ -258,7 +258,7 @@ INBOUND_CANCELLED <id> <channel> <ts> {"by":"owner","via":"slack"}
 
 It means the work waiting on that answer is not to be done. A cancel from another surface (`dori ask answer --cancel --via NAME`) is relayed as the same line with `"via":"<NAME>"`. The lead's own `dori ask cancel` prints no line.
 
-### `dori ask app --thread ID --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--option-note N=TEXT ...] [--allow-other] [--body TEXT | --body-file FILE|-] [--recommend N] [--id ID] [--wait [--timeout S]]`
+### `dori ask app --thread ID --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--option-note N=TEXT ...] [--allow-other] [--body TEXT | --body-file FILE|-] [--slack-body TEXT] [--recommend N] [--id ID] [--wait [--timeout S]]`
 Ask in an existing dori-app conversation, not a Slack channel. Use its positive decimal id, not `--to`. For example:
 
 ```sh
@@ -267,6 +267,8 @@ dori ask answer build --via app-qa --choice A
 ```
 
 The CLI reads `GET /lead/conversations/7` and `GET /lead/config` over the local hub socket. An unknown conversation or invalid reply reserves nothing. The question goes into `<stateDir>/asks/<id>.json` with `app.threadId` set to `7`, `posted` set to `{"channel":"app","ts":"7"}` and its original `askedAt` time. The app reads that record directly. With copies off or no Slack thread, no Slack credentials are needed and the CLI prints `ASKED build 7`.
+
+`--body` is what the app card shows; write it for the app, with no Slack-only wording. `--slack-body TEXT` is the context of the Slack copy only (it replaces `--body` there, is stored as `slackBody` and used again by `ask repair`); leave it out and the copy carries `--body`. It is refused for `ask slack` and when empty.
 
 Only when `slackCopy` is true and the conversation has a valid Slack thread does the CLI also post there with the same controls as `ask slack`. A malformed hub destination fails before reservation. During the copy, the owner can already answer or decline in the app, but neither watcher relays the outcome until the place is final. A valid Slack receipt replaces `posted` with the Slack place, preserves `app.threadId` and prints `ASKED <id> <Slack ts>`. Missing Slack credentials, a failed post or an invalid receipt warn and leave the question in the app (`ASKED <id> <conversation>`); do not post again. All kinds, options, `--wait` results and timeout codes are as below.
 

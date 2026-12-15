@@ -13,7 +13,7 @@ import {
 import { basename, dirname, join } from "node:path";
 
 import type { Slack } from "./slack.ts";
-import type { AskPlace, AskRecord } from "./slack-ask-blocks.ts";
+import type { AskPlace, AskRecord } from "./slack-ask-types.ts";
 import type { AskStore } from "./slack-ask.ts";
 
 export const MAX_ATTACHMENTS = 10;

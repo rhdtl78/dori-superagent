@@ -3,17 +3,8 @@ import { type Command, die } from "./cli-context.ts";
 import { releaseAsk, reserveAsk, uploadAttachments } from "./messenger/ask-attachments.ts";
 import { MessengerError, type RetryPolicy } from "./messenger/http.ts";
 import { slackClient } from "./cli-messenger.ts";
-import {
-  ASK_EVENT,
-  type AskPlace,
-  type AskRecord,
-  type AskSpec,
-  askMessage,
-  askPlaceholder,
-  isAskId,
-  ownerCancelled,
-  settledMessage,
-} from "./messenger/slack-ask-blocks.ts";
+import { ASK_EVENT, askMessage, askPlaceholder, isAskId, settledMessage } from "./messenger/slack-ask-blocks.ts";
+import { type AskPlace, type AskRecord, type AskSpec, ownerCancelled } from "./messenger/slack-ask-types.ts";
 import { AskStore, waitForOutcome } from "./messenger/slack-ask.ts";
 import { AskAnswerError, answerElsewhere } from "./messenger/slack-ask-elsewhere.ts";
 import { isSlackTs, type Slack } from "./messenger/slack.ts";

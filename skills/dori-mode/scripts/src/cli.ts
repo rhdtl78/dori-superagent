@@ -65,6 +65,7 @@ const USAGE = `dori <command> [options]
                                        a project that lives in the hub (no Slack channel)
   app project archive p<id>            off the app's list and read-only
   ask app --thread ID --kind choice|multi|text|approve --question TEXT [same question and wait flags as ask slack]
+            [--slack-body TEXT]  context for the Slack copy only; the app card shows --body
                                        ask in a dori-app conversation; copy to its Slack thread only when the hub enables it
   ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other]
             [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--attach FILE ...] [--wait [--timeout S]]
@@ -132,6 +133,7 @@ const flags = parseArgs({
     socket: { type: "boolean" },
     question: { type: "string" },
     body: { type: "string" },
+    "slack-body": { type: "string" },
     "body-file": { type: "string" },
     recommend: { type: "string" },
     "option-note": { type: "string", multiple: true },

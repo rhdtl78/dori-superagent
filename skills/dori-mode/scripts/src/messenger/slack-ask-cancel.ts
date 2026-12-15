@@ -4,7 +4,8 @@
  * waiting on the answer is not to be done. The lead's own `dori ask cancel` prints nothing: the lead already knows.
  */
 import { iso } from "../run.ts";
-import { type AskOutcome, type AskPlace, type AskRecord, settledMessage } from "./slack-ask-blocks.ts";
+import { settledMessage } from "./slack-ask-blocks.ts";
+import type { AskOutcome, AskPlace, AskRecord } from "./slack-ask-types.ts";
 import type { AskDeps } from "./slack-ask.ts";
 
 export const askCancelledLine = (ask: AskRecord, at: AskPlace, via: string): string =>
