@@ -77,12 +77,15 @@ export const upgradeLane = (lane: Lane): Lane =>
 export const sessionOf = (lane: Lane): SessionRef | undefined => upgradeLane(lane).sessionRef;
 
 /** The fields a lane record stores for a session: the ref itself and the `pane`/`tab` mirror. */
-export const sessionFields = (ref: SessionRef): Pick<Lane, "sessionRef" | "pane" | "tab" | "machine"> => ({
-  sessionRef: ref,
-  pane: ref.id,
-  ...(ref.container ? { tab: ref.container } : {}),
-  ...(refMachine(ref) ? { machine: refMachine(ref) } : {}),
-});
+export const sessionFields = (ref: SessionRef): Pick<Lane, "sessionRef" | "pane" | "tab" | "machine"> => {
+  const machine = refMachine(ref);
+  return {
+    sessionRef: ref,
+    pane: ref.id,
+    ...(ref.container ? { tab: ref.container } : {}),
+    ...(machine === undefined ? {} : { machine }),
+  };
+};
 
 const sameSession = (a: SessionRef | undefined, b: SessionRef): boolean =>
   a !== undefined && a.runtime === b.runtime && a.id === b.id;

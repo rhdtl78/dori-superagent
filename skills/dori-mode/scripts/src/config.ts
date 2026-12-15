@@ -21,6 +21,9 @@ export type GuardThresholds = {
   readonly memFreeMinPct: number;
   readonly diskFreeMinGb: number;
   readonly panesMax: number;
+};
+
+export type LaneHeavyThresholds = {
   /** `dori guard` reports a lane whose processes use more than this many cores... */
   readonly laneHeavyCores: number;
   /** ...for longer than this many seconds. */
@@ -60,7 +63,7 @@ export type DoriConfig = {
   readonly heavyJobMemGb: number;
   readonly heavyMaxLoad: number;
   readonly deadPanePatterns: readonly string[];
-  readonly guard: GuardThresholds;
+  readonly guard: GuardThresholds & LaneHeavyThresholds;
   readonly hooks: Hooks;
   /** Expected Git author and committer per lowercase `owner/repo`, for `verify-pr` and the lane footer. */
   readonly repoIdentities: Readonly<Record<string, CommitIdentity>>;

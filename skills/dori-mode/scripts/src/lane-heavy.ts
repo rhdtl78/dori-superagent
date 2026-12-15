@@ -1,5 +1,5 @@
 import { AGENT_SESSION_KINDS } from "../../../../src/runtime/types.ts";
-import type { GuardThresholds } from "./config.ts";
+import type { LaneHeavyThresholds } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { runtimesOf } from "./run.ts";
 import { descendants, type Proc } from "./session-id.ts";
@@ -40,7 +40,7 @@ const nudge = (cores: number, seconds: number, command: string, machines: readon
  */
 export const laneHeavyTick = async (
   deps: FlowDeps,
-  thresholds: Pick<GuardThresholds, "laneHeavyCores" | "laneHeavySeconds">,
+  thresholds: LaneHeavyThresholds,
   state: LaneHeavyState,
 ): Promise<string[]> => {
   const ps = await deps.run(PS_CPU);

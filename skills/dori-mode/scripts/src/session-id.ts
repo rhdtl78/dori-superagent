@@ -26,10 +26,10 @@ export const parseProcs = (out: string): Proc[] =>
 
 export const procTable = async (run: Runner): Promise<Proc[]> => parseProcs((await run(PS_ARGV)).out);
 
-export const descendants = (table: readonly Proc[], root: number): Proc[] => {
-  const byParent = new Map<number, Proc[]>();
+export const descendants = <T extends Proc>(table: readonly T[], root: number): T[] => {
+  const byParent = new Map<number, T[]>();
   for (const p of table) byParent.set(p.ppid, [...(byParent.get(p.ppid) ?? []), p]);
-  const out: Proc[] = [];
+  const out: T[] = [];
   const queue = [...(byParent.get(root) ?? [])];
   for (let p = queue.shift(); p; p = queue.shift()) {
     out.push(p);
