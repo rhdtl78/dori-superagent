@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test";
 
-import {
-  type AskSpec,
-  askMessage,
-  askProblem,
-  parseAskActionId,
-  settledMessage,
-} from "../src/messenger/slack-ask-blocks.ts";
+import { askMessage, askProblem, parseAskActionId, settledMessage } from "../src/messenger/slack-ask-blocks.ts";
+import type { AskSpec } from "../src/messenger/slack-ask-types.ts";
 
 // #8: each question kind the omo TUI asks becomes Slack controls whose ids carry the ask id.
 const spec = (fields: Partial<AskSpec> = {}): AskSpec => ({

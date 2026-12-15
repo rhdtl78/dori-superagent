@@ -3,7 +3,8 @@
  * surface recorded, never as a Slack user, then relayed by the inbound for the posted place with the line a click prints plus `via`.
  */
 import { type Clock, iso } from "../run.ts";
-import { type AskAnswer, type AskOutcome, type AskRecord, isAskId, settledMessage } from "./slack-ask-blocks.ts";
+import { isAskId, settledMessage } from "./slack-ask-blocks.ts";
+import type { AskAnswer, AskOutcome, AskRecord } from "./slack-ask-types.ts";
 import { type AskDeps, type AskStore, askAnswerLine } from "./slack-ask.ts";
 import { askCancelledLine } from "./slack-ask-cancel.ts";
 

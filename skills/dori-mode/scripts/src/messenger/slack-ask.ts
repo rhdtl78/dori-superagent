@@ -4,17 +4,8 @@ import { join } from "node:path";
 
 import { underFileLock } from "../heavy-lock.ts";
 import { type Clock, iso } from "../run.ts";
-import {
-  type AskAnswer,
-  type AskOutcome,
-  type AskPlace,
-  type AskRecord,
-  askActionId,
-  EMPTY_HINT,
-  isAskId,
-  parseAskActionId,
-  settledMessage,
-} from "./slack-ask-blocks.ts";
+import { askActionId, EMPTY_HINT, isAskId, parseAskActionId, settledMessage } from "./slack-ask-blocks.ts";
+import type { AskAnswer, AskOutcome, AskPlace, AskRecord } from "./slack-ask-types.ts";
 import { cancelByOwner } from "./slack-ask-cancel.ts";
 import type { Slack } from "./slack.ts";
 

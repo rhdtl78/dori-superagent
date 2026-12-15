@@ -4,7 +4,8 @@ import { type Cli, die } from "./cli-context.ts";
 import { AppHub } from "./messenger/app-hub.ts";
 import { type AskFile, loadAttachments } from "./messenger/ask-attachments.ts";
 import { guardText } from "./messenger/http.ts";
-import { ASK_KINDS, type AskKind, type AskRecord, type AskSpec, askProblem } from "./messenger/slack-ask-blocks.ts";
+import { askProblem } from "./messenger/slack-ask-blocks.ts";
+import { ASK_KINDS, type AskKind, type AskRecord, type AskSpec } from "./messenger/slack-ask-types.ts";
 import { realClock } from "./run.ts";
 
 const isKind = (kind: string): kind is AskKind => (ASK_KINDS as readonly string[]).includes(kind);
@@ -30,6 +31,9 @@ export const askInput = async (cli: Cli) => {
   if (!isKind(kind)) die(`--kind must be one of ${ASK_KINDS.join(", ")}`);
   const options = strings("option").map((o) => o.trim());
   const recommend = opt("recommend");
+  if (values["slack-body"] !== undefined && cli.key !== "app")
+    die("--slack-body is for ask app; ask slack takes --body");
+  const slackBody = values["slack-body"] === undefined ? undefined : opt("slack-body") || die("--slack-body is empty");
   const spec: AskSpec = {
     id: opt("id") || `ask-${realClock.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     kind: kind as AskKind,
@@ -37,6 +41,7 @@ export const askInput = async (cli: Cli) => {
     options,
     allowOther: values["allow-other"] === true,
     body: await bodyOf(cli, true),
+    slackBody,
     notes: optionNotes(strings("option-note"), options.length),
     recommend: values["recommend"] === undefined ? undefined : Number(recommend) - 1,
   };
@@ -46,7 +51,7 @@ export const askInput = async (cli: Cli) => {
   if (timeoutS !== undefined && values["wait"] !== true) die("--timeout is for --wait");
   const problem = askProblem(spec);
   if (problem) die(problem);
-  for (const text of [spec.body, ...(spec.notes ?? [])]) if (text) guardText(text);
+  for (const text of [spec.body, spec.slackBody, ...(spec.notes ?? [])]) if (text) guardText(text);
   return { spec, timeoutS };
 };
 

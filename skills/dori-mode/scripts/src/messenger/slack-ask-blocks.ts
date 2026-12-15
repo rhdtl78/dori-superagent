@@ -3,56 +3,11 @@
  * text, approve or deny) and the message it becomes once answered or cancelled. Every block and action id carries the
  * ask id (`dori_ask:<id>:<part>`), so a click maps back to its question without guessing.
  */
+import { type AskAnswer, type AskOutcome, type AskSpec, ownerCancelled } from "./slack-ask-types.ts";
 import { optionDescription, optionInfoProblem, optionText } from "./slack-ask-options.ts";
 import { type Block, bodyProblem, literal, mrkdwnBlocks } from "./slack-mrkdwn.ts";
 
-export const ASK_KINDS = ["choice", "multi", "text", "approve"] as const;
-export type AskKind = (typeof ASK_KINDS)[number];
-
-export type AskSpec = {
-  readonly id: string;
-  readonly kind: AskKind;
-  readonly question: string;
-  readonly options: readonly string[];
-  readonly allowOther: boolean;
-  readonly body?: string | undefined;
-  readonly notes?: readonly string[] | undefined;
-  readonly recommend?: number | undefined;
-};
-export type AskPlace = { readonly channel: string; readonly ts: string };
-/** `posted` decides which inbound relays the outcome; an app ask may also have a Slack copy. */
-export type AskRecord = AskSpec & {
-  readonly app?: { readonly threadId: number };
-  readonly copyPending?: true | "unconfirmed";
-  readonly settledCopy?: AskPlace;
-  readonly threadTs?: string | undefined;
-  /** Where the question is asked; asks stored before it existed have none (`dori ask repair --to` names it). */
-  readonly channel?: string | undefined;
-  readonly askedAt: string;
-  readonly posted?: AskPlace;
-};
-
-export type AskAnswer =
-  | { readonly choice: string; readonly other?: true }
-  | { readonly choices: readonly string[] }
-  | { readonly text: string }
-  | { readonly decision: "approve" | "deny"; readonly reason: string };
-/**
- * `via` names the surface that answered or cancelled outside Slack (`dori ask answer --via`); a Slack click leaves it
- * out. `by` is who cancelled: the owner (his Slack click or a surface) or the lead (`dori ask cancel`). A cancel written
- * before `by` existed has none and was the lead's.
- */
-export type AskOutcome =
-  | { readonly answer: AskAnswer; readonly user: string; readonly at: string; readonly via?: string }
-  | {
-      readonly cancelled: true;
-      readonly at: string;
-      readonly by?: "owner" | "lead";
-      readonly user?: string;
-      readonly via?: string;
-    };
-
-export const ownerCancelled = (outcome: AskOutcome): boolean => "cancelled" in outcome && outcome.by === "owner";
+const slackBodyOf = (spec: AskSpec): string | undefined => spec.slackBody ?? spec.body;
 
 const PREFIX = "dori_ask";
 /** Slack's limits: radio buttons and checkboxes hold 10 options, a static_select 100; an option's text is 75 chars. */
@@ -75,11 +30,13 @@ export const askProblem = (spec: AskSpec): string | undefined => {
   const { kind, options } = spec;
   if (!ID.test(spec.id)) return "--id must be 1-64 letters, digits, - or _";
   if (!spec.question.trim()) return "--question is empty";
-  const questionMax = spec.body === undefined ? MAX_QUESTION : MAX_QUESTION - 2;
+  const questionMax = slackBodyOf(spec) === undefined ? MAX_QUESTION : MAX_QUESTION - 2;
   if (spec.question.length > questionMax) return `--question is longer than ${questionMax} characters`;
   if (spec.allowOther && kind !== "choice") return "--allow-other is for --kind choice only";
-  const body = spec.body === undefined ? undefined : bodyProblem(spec.body);
+  const body = spec.body === undefined || spec.slackBody !== undefined ? undefined : bodyProblem(spec.body);
   if (body) return `--body: ${body}`;
+  const slackBody = spec.slackBody === undefined ? undefined : bodyProblem(spec.slackBody);
+  if (slackBody) return `--slack-body: ${slackBody}`;
   if (kind === "text" || kind === "approve") {
     if (options.length) return `--kind ${kind} takes no --option`;
     return spec.recommend === undefined ? undefined : `--kind ${kind} takes no --recommend`;
@@ -125,12 +82,12 @@ const input = (id: string, part: string, label: string, element: Block, optional
 const questionBlock = (spec: AskSpec): Block => ({
   type: "section",
   block_id: askActionId(spec.id, "question"),
-  text: { type: "mrkdwn", text: spec.body === undefined ? spec.question : `*${spec.question}*` },
+  text: { type: "mrkdwn", text: slackBodyOf(spec) === undefined ? spec.question : `*${spec.question}*` },
 });
-const headBlocks = (spec: AskSpec): Block[] => [
-  questionBlock(spec),
-  ...(spec.body === undefined ? [] : mrkdwnBlocks(spec.body)),
-];
+const headBlocks = (spec: AskSpec): Block[] => {
+  const body = slackBodyOf(spec);
+  return [questionBlock(spec), ...(body === undefined ? [] : mrkdwnBlocks(body))];
+};
 
 /** Owner-only like every control; Slack shows the confirm dialog before the click is sent, so a slip settles nothing. */
 const cancelButton = (id: string): Block => ({

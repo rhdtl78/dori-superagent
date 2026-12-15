@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test";
 
-import {
-  type AskSpec,
-  askMessage,
-  askPlaceholder,
-  askProblem,
-  settledMessage,
-} from "../src/messenger/slack-ask-blocks.ts";
+import { askMessage, askPlaceholder, askProblem, settledMessage } from "../src/messenger/slack-ask-blocks.ts";
+import type { AskSpec } from "../src/messenger/slack-ask-types.ts";
 
 // #15: an ask carries its context above the controls, a note and a recommended marker per option.
 const spec = (fields: Partial<AskSpec> = {}): AskSpec => ({

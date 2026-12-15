@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
-import type { AskRecord } from "../src/messenger/slack-ask-blocks.ts";
+import type { AskRecord } from "../src/messenger/slack-ask-types.ts";
 import { AskStore } from "../src/messenger/slack-ask.ts";
 import { AskAnswerError, answerElsewhere, relayAnswersElsewhere } from "../src/messenger/slack-ask-elsewhere.ts";
 import { fakeClock, withState } from "./fakes.ts";
