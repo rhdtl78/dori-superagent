@@ -84,6 +84,7 @@ test("repair recovers an accepted copy after the poster dies and renders a pendi
   expect((await run([...answer, "--cancel"])).code).toBe(0);
   const repair = await run(["ask", "repair", "a"], { DORI_TEST_HISTORY_PAGED: "1" });
   expect(repair).toEqual({ code: 0, out: "REPAIRED a 500.1\n", err: "" });
+  expect(calls("auth.test")).toEqual([]);
   expect(calls("conversations.replies").map((p) => p["cursor"])).toEqual([undefined, "p2"]);
   expect(calls("chat.postMessage")).toHaveLength(1);
   expect(calls("chat.update")).toMatchObject([{ ...copy, text: "Q (오너가 답하지 않기로 함)" }]);
@@ -98,6 +99,7 @@ test("repair never adopts an unrelated message with the same text", async () => 
   const repaired = await run(["ask", "repair", "a"], { DORI_TEST_HISTORY_UNRELATED: "1" });
   expect(repaired.err).toContain("no Slack copy found");
   expect(repaired.out).toBe("REPAIRED a 7\n");
+  expect(calls("auth.test")).toEqual([]);
   expect(calls("chat.update")).toEqual([]);
   expect((await run([...answer, "--text", "A"])).code).toBe(0);
   expect((await run(inbound)).out).toBe(`${ready}${line} app 7\n`);
@@ -138,10 +140,7 @@ test("concurrent stale app reads recheck delivery after taking the writer lock",
   expect(lines).toEqual([`${line} app 7`]);
 });
 
-test("a writer killed before stdout releases its claim for a healthy app inbound", async () => {
-  destination = null;
-  expect((await run(ask)).code).toBe(0);
-  expect((await run([...answer, "--text", "A"])).code).toBe(0);
+const killWriter = async (afterWrite: boolean) => {
   const script = `
     import { AskStore } from "./src/messenger/slack-ask.ts";
     import { relayAnswersElsewhere } from "./src/messenger/slack-ask-elsewhere.ts";
@@ -149,7 +148,11 @@ test("a writer killed before stdout releases its claim for a healthy app inbound
     await relayAnswersElsewhere({
       store: new AskStore(process.argv[1]),
       clock: realClock,
-      print: async () => { console.error("CLAIMED"); await Bun.stdin.text(); },
+      print: async (line) => {
+        if (${afterWrite}) await Bun.write(Bun.stdout, line + "\\n");
+        console.error("CLAIMED");
+        await Bun.stdin.text();
+      },
     })();
   `;
   const proc = Bun.spawn([process.execPath, "-e", script, file(".")], {
@@ -165,9 +168,35 @@ test("a writer killed before stdout releases its claim for a healthy app inbound
     proc.kill(9);
     await proc.exited;
   }
+  return new Response(proc.stdout).text();
+};
+
+test("a writer killed before stdout releases its claim for a healthy app inbound", async () => {
+  destination = null;
+  expect((await run(ask)).code).toBe(0);
+  expect((await run([...answer, "--text", "A"])).code).toBe(0);
+  expect(await killWriter(false)).toBe("");
   expect(marker()).toBe(false);
   expect((await run(inbound)).out).toBe(`${ready}${line} app 7\n`);
   expect((await run(inbound)).out).toBe(ready);
+});
+
+test("a printed but unrecorded app cancellation replays once on restart even across late Slack repair", async () => {
+  expect((await run(ask, { DORI_TEST_POST_500: "1" })).out).toBe("ASKED a 7\n");
+  expect((await run([...answer, "--cancel"])).code).toBe(0);
+  const settled = store.outcome("a");
+  const printed = await killWriter(true);
+  expect(printed).toBe('INBOUND_CANCELLED a app 7 {"by":"owner","via":"app-qa"}\n');
+  expect(marker()).toBe(false);
+  const repair = await run(["ask", "repair", "a"]);
+  expect((await run(inbound)).out).toBe(ready + printed);
+  expect(marker()).toBe(true);
+  expect((await run(inbound)).out).toBe(ready);
+  expect((await run(slack)).out).not.toContain("INBOUND_CANCELLED");
+  expect(store.outcome("a")).toEqual(settled);
+  expect(repair.out).toBe("REPAIRED a 500.1\n");
+  expect(store.read("a")?.settledCopy).toEqual(copy);
+  expect(calls("chat.update")).toMatchObject([{ ...copy, text: "Q (오너가 답하지 않기로 함)" }]);
 });
 
 test("malformed Slack destinations are refused before reservation or posting", async () => {
@@ -204,6 +233,8 @@ test("missing optional Slack credentials warn but publish a working app ask", as
   expect(result.out).toBe("ASKED a 7\n");
   expect(result.err).toContain("Slack copy unconfirmed");
   expect(result.err).toContain("DORI_SLACK_TOKEN is not set");
+  expect(store.read("a")?.copyPending).toBeUndefined();
+  expect((await run(["ask", "repair", "a"], noToken)).out).toBe("REPAIRED a 7\n");
   expect(store.read("a")?.posted).toEqual(local);
   expect((await run([...answer, "--text", "A"], noToken)).code).toBe(0);
   expect((await run(inbound, noToken)).out).toBe(`${ready}${line} app 7\n`);
