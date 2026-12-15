@@ -23,23 +23,23 @@ const stored = () => JSON.parse(readFileSync(file("asks/d1.json"), "utf8"));
 const posted = () => existsSync(file("fetch.jsonl")) && calls("chat.postMessage").length > 0;
 
 test("the files are stored with the ask and sent to the same Slack thread right after the question", async () => {
-  const photo = put("shot one.png", PNG);
-  const notes = put("notes.txt", "plain notes");
+  const photo = put("shot one.dat", PNG);
+  const notes = put("notes.png", "plain notes");
   const result = await run([...ASK, "--attach", photo, "--attach", notes]);
   expect(result).toEqual({ code: 0, out: "ASKED d1 500.1\n", err: "" });
   expect(stored().attachments).toEqual([
-    { name: "shot one.png", mimetype: "image/png", size: PNG.length },
-    { name: "notes.txt", mimetype: "application/octet-stream", size: 11 },
+    { name: "shot one.dat", mimetype: "image/png", size: PNG.length },
+    { name: "notes.png", mimetype: "application/octet-stream", size: 11 },
   ]);
   expect(readFileSync(file("asks/d1.attach/0"))).toEqual(PNG);
   expect(readFileSync(file("asks/d1.attach/1"), "utf8")).toBe("plain notes");
   expect(statSync(file("asks/d1.attach/0")).mode & 0o777).toBe(0o600);
   expect(statSync(file("asks/d1.attach")).mode & 0o777).toBe(0o700);
-  expect(calls("files.getUploadURLExternal").map((c) => c["filename"])).toEqual(["shot one.png", "notes.txt"]);
+  expect(calls("files.getUploadURLExternal").map((c) => c["filename"])).toEqual(["shot one.dat", "notes.png"]);
   expect(calls("upload.put").map((c) => c["bytes"])).toEqual([PNG.length, 11]);
   expect(calls("files.completeUploadExternal")).toEqual([
-    { files: [{ id: "Fshot one.png", title: "shot one.png" }], channel_id: "D1", thread_ts: "500.1" },
-    { files: [{ id: "Fnotes.txt", title: "notes.txt" }], channel_id: "D1", thread_ts: "500.1" },
+    { files: [{ id: "Fshot one.dat", title: "shot one.dat" }], channel_id: "D1", thread_ts: "500.1" },
+    { files: [{ id: "Fnotes.png", title: "notes.png" }], channel_id: "D1", thread_ts: "500.1" },
   ]);
   expect(readdirSync(file("asks")).filter((f) => f.endsWith(".tmp"))).toEqual([]);
 });

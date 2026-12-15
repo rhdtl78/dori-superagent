@@ -1,6 +1,6 @@
 import { type AskTarget, askInput, askTarget } from "./cli-ask-input.ts";
 import { type Command, die } from "./cli-context.ts";
-import { reserveAsk, uploadAttachments } from "./messenger/ask-attachments.ts";
+import { releaseAsk, reserveAsk, uploadAttachments } from "./messenger/ask-attachments.ts";
 import { MessengerError, type RetryPolicy } from "./messenger/http.ts";
 import { slackClient } from "./cli-messenger.ts";
 import {
@@ -214,15 +214,15 @@ const post = async (stateDir: string, spec: AskSpec, store: AskStore, target: As
     }
     // Slack refused it: nothing was posted. Otherwise (no answer in time) the question may be in Slack already.
     if (e instanceof MessengerError && e.status === 200 && e.code) {
-      store.release(spec.id);
+      releaseAsk(store, spec.id, files);
       throw e;
     }
     return die(`ask ${spec.id}: no answer from Slack (${errorText(e)}); it may be posted: dori ask repair ${spec.id}`);
   }
   const posted = { channel: String(reply["channel"] ?? channel), ts: String(reply["ts"]) };
   store.markPosted(spec.id, posted);
-  await finish(slack, stateDir, store, spec, posted, threadTs);
   await uploadAttachments(slack, spec.id, posted, threadTs, files);
+  await finish(slack, stateDir, store, spec, posted, threadTs);
   return posted;
 };
 

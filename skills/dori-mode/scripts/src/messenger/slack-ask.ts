@@ -77,7 +77,6 @@ export class AskStore {
   /** Frees a reservation whose message never got posted. */
   release(id: string): void {
     rmSync(this.file(id, ".json"), { force: true });
-    rmSync(this.file(id, ".attach"), { recursive: true, force: true });
   }
 
   read(id: string): AskRecord | undefined {

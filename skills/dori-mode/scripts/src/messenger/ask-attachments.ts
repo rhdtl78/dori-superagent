@@ -1,5 +1,15 @@
 /** Files sent with an ask (`dori ask ... --attach PATH`): checked and read here, stored by `AskStore.attach`. */
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import type { Slack } from "./slack.ts";
@@ -10,7 +20,8 @@ export const MAX_ATTACHMENTS = 10;
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_ATTACHMENTS_TOTAL = 25 * 1024 * 1024;
 const MAX_NAME = 120;
-const UPLOAD_MS = Number(process.env["DORI_ASK_SLACK_UPLOAD_TIMEOUT_MS"] ?? 60_000);
+const configured = Number(process.env["DORI_ASK_SLACK_UPLOAD_TIMEOUT_MS"]);
+const UPLOAD_MS = Number.isFinite(configured) && configured > 0 ? configured : 60_000;
 
 /** What the ask record keeps; the bytes are stored beside it as `<id>.attach/<position>`. */
 export type AskAttachment = { readonly name: string; readonly mimetype: string; readonly size: number };
@@ -25,37 +36,46 @@ export const mimetypeOf = (bytes: Uint8Array): string => {
   return "application/octet-stream";
 };
 
-/** Every file is read, or the first problem comes back as a message that names the file's position, never its path. */
+/** Every file is read once, from the descriptor that was checked, or the first problem comes back as a message that names the file's position, never its path. */
 export const loadAttachments = (paths: readonly string[]): AskFile[] | string => {
   if (paths.length > MAX_ATTACHMENTS) return `at most ${MAX_ATTACHMENTS} --attach files`;
   const files: AskFile[] = [];
   let total = 0;
   for (const [i, path] of paths.entries()) {
     const label = `--attach ${i + 1}`;
-    const name = [...basename(path)]
-      .filter((c) => c >= " " && c !== "\x7f")
-      .join("")
-      .slice(0, MAX_NAME);
-    if (!name) return `${label} has no file name`;
-    let size: number;
+    const chars = [...basename(path)].filter((c) => c >= " " && c !== "\x7f");
+    if (!chars.length) return `${label} has no file name`;
+    if (chars.length > MAX_NAME) return `${label} has a file name longer than ${MAX_NAME} characters`;
+    const name = chars.join("");
+    let bytes: Uint8Array<ArrayBuffer>;
+    let fd: number;
     try {
-      const stat = statSync(path);
-      if (!stat.isFile()) return `${label} (${name}) is not a regular file`;
-      size = stat.size;
+      fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
     } catch {
       return `${label} (${name}) cannot be read`;
     }
-    if (size === 0) return `${label} (${name}) is empty`;
-    if (size > MAX_ATTACHMENT_BYTES)
-      return `${label} (${name}) is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB`;
-    total += size;
-    if (total > MAX_ATTACHMENTS_TOTAL)
-      return `the --attach files together are larger than ${MAX_ATTACHMENTS_TOTAL / 1024 / 1024} MiB`;
-    let bytes: Uint8Array<ArrayBuffer>;
     try {
-      bytes = new Uint8Array(readFileSync(path));
+      const stat = fstatSync(fd);
+      const { size } = stat;
+      if (!stat.isFile()) return `${label} (${name}) is not a regular file`;
+      if (size === 0) return `${label} (${name}) is empty`;
+      if (size > MAX_ATTACHMENT_BYTES)
+        return `${label} (${name}) is larger than ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB`;
+      total += size;
+      if (total > MAX_ATTACHMENTS_TOTAL)
+        return `the --attach files together are larger than ${MAX_ATTACHMENTS_TOTAL / 1024 / 1024} MiB`;
+      const buffer = new Uint8Array(size + 1);
+      let read = 0;
+      for (let n = readSync(fd, buffer, 0, buffer.length, null); n > 0 && read < buffer.length; ) {
+        read += n;
+        n = read < buffer.length ? readSync(fd, buffer, read, buffer.length - read, null) : 0;
+      }
+      if (read !== size) return `${label} (${name}) changed while it was read`;
+      bytes = buffer.slice(0, size);
     } catch {
       return `${label} (${name}) cannot be read`;
+    } finally {
+      closeSync(fd);
     }
     files.push({ name, mimetype: mimetypeOf(bytes), size: bytes.byteLength, bytes });
   }
@@ -67,8 +87,8 @@ const storeFiles = (dir: string, files: readonly AskFile[]): AskAttachment[] | u
   const staging = `${dir}.${process.pid}.tmp`;
   mkdirSync(dirname(dir), { recursive: true });
   mkdirSync(staging, { mode: 0o700 });
-  for (const [i, f] of files.entries()) writeFileSync(join(staging, String(i)), f.bytes, { mode: 0o600 });
   try {
+    for (const [i, f] of files.entries()) writeFileSync(join(staging, String(i)), f.bytes, { mode: 0o600 });
     renameSync(staging, dir);
   } catch (e) {
     rmSync(staging, { recursive: true, force: true });
@@ -78,16 +98,26 @@ const storeFiles = (dir: string, files: readonly AskFile[]): AskAttachment[] | u
   return files.map(({ name, mimetype, size }) => ({ name, mimetype, size }));
 };
 
-/** Stores the files as `<id>.attach/<position>` and reserves the ask listing them; false when the id is taken, with nothing left behind. */
+/** Stores the files as `<id>.attach/<position>` and reserves the ask listing them; false when the id is taken. Whatever this call stored is removed again unless the ask was reserved. */
 export const reserveAsk = (store: AskStore, ask: AskRecord, files: readonly AskFile[]): boolean => {
   if (!files.length) return store.reserve(ask);
   const dir = store.file(ask.id, ".attach");
   const attachments = storeFiles(dir, files);
   if (!attachments) return false;
   const record: AskRecord & { readonly attachments: readonly AskAttachment[] } = { ...ask, attachments };
-  if (store.reserve(record)) return true;
-  rmSync(dir, { recursive: true, force: true });
-  return false;
+  let reserved = false;
+  try {
+    reserved = store.reserve(record);
+  } finally {
+    if (!reserved) rmSync(dir, { recursive: true, force: true });
+  }
+  return reserved;
+};
+
+/** Slack refused the question: the ask goes, and so do the files this process stored for it; an ask without files never touches a directory another ask of that id may own. */
+export const releaseAsk = (store: AskStore, id: string, files: readonly AskFile[]): void => {
+  store.release(id);
+  if (files.length) rmSync(store.file(id, ".attach"), { recursive: true, force: true });
 };
 
 /** Into the question's thread right after it: Slack cannot add a file to a message that exists. A failure never fails the ask, which is answerable in the app already. */
