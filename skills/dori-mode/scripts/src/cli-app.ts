@@ -20,13 +20,19 @@ const resolveProject = async (hub: AppHub, ref: string | undefined): Promise<num
   return named?.id ?? id ?? die(`no project named ${ref}; see dori app project ls`);
 };
 
-export const sendApp = async ({ values, opt }: Cli, text: string): Promise<void> => {
+/** `--slack-text`, checked before any body is read: only `send app` takes it, and it is not empty. */
+export const slackTextOf = ({ values, opt }: Cli, platform: string): string | undefined => {
+  if (values["slack-text"] === undefined) return undefined;
+  if (platform !== "app") return die("--slack-text is for send app");
+  return opt("slack-text") || die("--slack-text is empty");
+};
+
+export const sendApp = async ({ values, opt }: Cli, text: string, slackText: string | undefined): Promise<void> => {
   if (values["to"] !== undefined) die("app takes --thread ID or --new [--project p<id>|NAME], not --to");
   if (values["edit"] !== undefined) die("--edit is not supported on app");
   const fresh = values["new"] === true;
   if (fresh === (values["thread"] !== undefined)) die("give exactly one of --thread ID and --new");
   if (!fresh && values["project"] !== undefined) die("--project goes with --new: a reply stays in its conversation");
-  const slackText = values["slack-text"] === undefined ? undefined : opt("slack-text") || die("--slack-text is empty");
   const hub = new AppHub();
   const message = fresh
     ? await hub.start(

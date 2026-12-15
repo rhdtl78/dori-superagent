@@ -1,7 +1,7 @@
 /** dori send, presence, inbound and transcribe: the messengers. */
 import { sendContent } from "./cli-body.ts";
 import { type Command, die, envSlackToken, every, slackAuth } from "./cli-context.ts";
-import { sendApp } from "./cli-app.ts";
+import { sendApp, slackTextOf } from "./cli-app.ts";
 import { AppHub, appInboundLoop } from "./messenger/app-hub.ts";
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
@@ -37,9 +37,9 @@ export const slackClient = (ledgerDir?: string): Slack =>
 const send: Command = async (cli) => {
   const { key, need, opt, values, config } = cli;
   const platform = key ?? die("send needs slack, telegram, discord or app");
-  if (values["slack-text"] !== undefined && platform !== "app") die("--slack-text is for send app");
+  const slackText = slackTextOf(cli, platform);
   const { text, blocks } = await sendContent(cli, platform);
-  if (platform === "app") return await sendApp(cli, text);
+  if (platform === "app") return await sendApp(cli, text, slackText);
   const to = need("to");
   const token = (name: string) => process.env[name] ?? die(`${name} is not set`);
   // An empty --thread or --edit ("$UNSET") would post a new top-level message instead of replying or editing.
