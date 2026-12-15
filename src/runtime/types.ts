@@ -55,6 +55,10 @@ export type CreateSpec = {
   readonly near?: SessionRef;
   /** The agent's model, for runtimes in AGENT_SESSION_KINDS; a terminal runtime gets it in the start command instead. */
   readonly model?: string;
+  /** hc only: the Doriterm machine that runs the terminal (`hc run --on`); its id is then `<machine>/<address>`. */
+  readonly machine?: string;
+  /** hc only: the shell the terminal opens, for a machine whose shell is not this host's. */
+  readonly shell?: string;
 };
 export type DeliverWhen = "idle" | "working" | "any";
 /** `when`: the status the text may be typed under (hc: --if idle / --if working / none for "any"; "any" still never types into an `unknown` or `shell` session). `force`: type into a blocked agent (hc --force; herdr: no-op). */
@@ -80,7 +84,8 @@ export interface SessionRuntime {
   create(spec: CreateSpec): Promise<SessionRef>;
   /** herdr: `pane run <id> <command>`. hc: `send <id> <command>` into the shell (no --if: a shell reports no status). */
   start(ref: SessionRef, command: string): Promise<void>;
-  list(filter?: { readonly group?: string }): Promise<readonly SessionInfo[]>;
+  /** `remote`: hc also returns the terminals of other machines (`<machine>/<address>`), which are left out otherwise. */
+  list(filter?: { readonly group?: string; readonly remote?: boolean }): Promise<readonly SessionInfo[]>;
   probe(ref: SessionRef): Promise<Probe>;
   /** herdr: `pane read --source recent` (`recent-unwrapped` when unwrapped). hc: `read`; unwrapped joins rows as wide as the terminal's `cols`. */
   read(ref: SessionRef, lines: number, opts?: ReadOptions): Promise<string>;
@@ -97,9 +102,13 @@ export interface SessionRuntime {
 const BARE_HERDR = /^w[0-9A-Za-z]+:p[0-9A-Za-z]+$/;
 /**
  * Id shape after each prefix: a herdr pane, or a local hc terminal address. hc numbers terminals in base 36 (`t7`,
- * `t1b`, `t2h`). Another machine's `<machine>/<address>` is not a ref: the id names the session's inbox file.
+ * `t1b`, `t2h`), behind `<machine>/` for a terminal that runs on another machine of the mesh.
  */
-const HC_ADDRESS = /^t[0-9a-z]+$/;
+const HC_ADDRESS = /^([a-z0-9][a-z0-9-]*\/)?t[0-9a-z]+$/;
+
+/** The machine an hc terminal runs on; undefined for a local one. */
+export const refMachine = (ref: SessionRef): string | undefined =>
+  ref.runtime === "hc" && ref.id.includes("/") ? ref.id.slice(0, ref.id.indexOf("/")) : undefined;
 /** An omo-host session is named by its durable session id (a UUID), never by the host's per-epoch `rpc-N` handle. */
 const DURABLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID_SHAPES: Readonly<Record<RuntimeKind, RegExp>> = { herdr: BARE_HERDR, hc: HC_ADDRESS, "omo-host": DURABLE_ID };

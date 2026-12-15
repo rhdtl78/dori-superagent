@@ -1,0 +1,114 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { formatRef, parseRef } from "../../../../src/runtime/types.ts";
+import type { FlowDeps } from "../src/done-flow.ts";
+import { LaunchError, launchLane } from "../src/launch.ts";
+import type { Lane } from "../src/registry.ts";
+import type { Runner } from "../src/run.ts";
+import { listSessions } from "../src/sessions.ts";
+import { depsFor, fakeClock, fakeRunner, hcSent, newWorld, withState, type World } from "./fakes.ts";
+import { hcTerm } from "./hc-runner.ts";
+
+const CHECKS = ["tool:omo", "tool:git", "tool:hc", "cwd", "login", "git-identity", "git-push", "lead", "lead-cli"];
+const probe = (missing: readonly string[] = []): string =>
+  CHECKS.map((c) => `${missing.includes(c) ? "missing" : "ok"} ${c}`).join("\n");
+
+let state: ReturnType<typeof withState>;
+let world: World;
+let brief: string;
+beforeEach(() => {
+  state = withState();
+  world = newWorld();
+  brief = join(state.dir, "brief.md");
+  writeFileSync(brief, "# brief\n");
+});
+afterEach(() => state.done());
+
+const deps = (probeOut = probe()): FlowDeps => {
+  const base = depsFor(world, fakeClock(Date.parse("2026-01-01T12:00:00.000Z")), state.dir, {
+    runtime: "hc",
+    laneRuntime: "hc",
+    leadPane: "t96",
+    leadMachine: "worklab-pve",
+    defaultCwd: "/home/test/projects/app",
+    machines: { "worklab-mbp": { home: "/Users/kether", shell: "/bin/zsh", pathDirs: ["$HOME/.bun/bin"] } },
+  });
+  const inner = fakeRunner(world);
+  const run: Runner = async (argv, opts) => {
+    if (argv[0] === "hc" && argv[1] === "exec") {
+      world.calls.push([...argv]);
+      return { code: 0, out: probeOut, err: "" };
+    }
+    return inner(argv, opts);
+  };
+  return { ...base, run };
+};
+
+const input = { key: "remote-lane", title: "t", brief, done: "closed acme/app#3" };
+const created = () => world.calls.find((c) => c[0] === "hc" && c[2] === "run");
+
+test("a lane launched --on a machine opens its terminal there, records the machine and ships no secret", async () => {
+  const d = deps();
+  const { lane } = await launchLane(d, { ...input, machine: "worklab-mbp" });
+
+  expect(lane.machine).toBe("worklab-mbp");
+  expect(lane.pane).toBe("worklab-mbp/t1");
+  expect((await d.registry.read("remote-lane"))?.machine).toBe("worklab-mbp");
+  const run = created() ?? [];
+  expect(run[run.indexOf("--on") + 1]).toBe("worklab-mbp");
+  expect(run[run.indexOf("--cwd") + 1]).toBe("/Users/kether/projects/app");
+  expect(run.slice(run.indexOf("--") + 1)).toEqual(["env", "/bin/zsh"]);
+  expect(hcSent(world)[0]).toContain('env PATH="$HOME/.bun/bin:$PATH" omo');
+});
+
+test("a remote lane's footer runs dori on the lead and reports to the lead's mesh address", async () => {
+  await launchLane(deps(), { ...input, machine: "worklab-mbp" });
+
+  const text = await Bun.file(brief).text();
+  expect(text).toContain("hc exec --on worklab-pve");
+  expect(text).toContain('["hc","send","worklab-pve/t96","--","[REPORT] ..."]');
+});
+
+test("a machine missing what a lane needs is refused with each gap, and nothing starts", async () => {
+  const d = deps(probe(["tool:omo", "login"]));
+  const refusal = await launchLane(d, { ...input, machine: "worklab-mbp" }).catch((e: unknown) => e);
+
+  expect(refusal).toBeInstanceOf(LaunchError);
+  const message = (refusal as LaunchError).message;
+  expect(message).toContain("omo is not on PATH on worklab-mbp");
+  expect(message).toContain("omo has no login on worklab-mbp");
+  expect(created()).toBeUndefined();
+  expect(await d.registry.read("remote-lane")).toBeNull();
+});
+
+test("a machine that is not configured is refused before anything runs", async () => {
+  const d = deps();
+  await expect(launchLane(d, { ...input, machine: "homelab-mba" })).rejects.toBeInstanceOf(LaunchError);
+  expect(world.calls).toEqual([]);
+});
+
+test("a launch without --on stays on this host", async () => {
+  const { lane } = await launchLane(deps(), input);
+
+  expect(lane.machine).toBeUndefined();
+  expect(created()).not.toContain("--on");
+  expect(world.calls.some((c) => c[1] === "exec")).toBe(false);
+});
+
+test("sessions on another machine are listed only when a lane owns them", async () => {
+  world.terminals = {
+    t1: hcTerm(),
+    "worklab-mbp/t2": hcTerm({ labels: { "dori.group": "dori" } }),
+    "worklab-mbp/t3": hcTerm(),
+  };
+  const d = deps();
+  const owned: Pick<Lane, "sessionRef"> = { sessionRef: parseRef("hc:worklab-mbp/t2") ?? { runtime: "hc", id: "" } };
+
+  const ids = async (lanes: (typeof owned)[]) =>
+    (await listSessions((await import("../src/run.ts")).runtimesOf(d), { lanes })).map((s) => formatRef(s.ref));
+
+  expect(await ids([owned])).toEqual(["hc:t1", "hc:worklab-mbp/t2"]);
+  expect(await ids([])).toEqual(["hc:t1"]);
+});

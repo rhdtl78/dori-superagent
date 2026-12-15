@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
 import { HerdrRuntime } from "../../../../src/runtime/herdr/index.ts";
-import type { SessionRef } from "../../../../src/runtime/types.ts";
+import { refMachine, type SessionRef } from "../../../../src/runtime/types.ts";
 import type { BudgetLimits } from "./supervision-observe.ts";
 
 export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
@@ -26,6 +26,8 @@ export type Lane = {
   readonly sessionRef?: SessionRef;
   readonly pane?: string | undefined;
   readonly tab?: string;
+  /** The Doriterm machine the lane's terminal runs on; absent for a lane on this host. */
+  readonly machine?: string;
   readonly session?: string;
   readonly sessionVia?: string;
   readonly brief: string;
@@ -75,10 +77,11 @@ export const upgradeLane = (lane: Lane): Lane =>
 export const sessionOf = (lane: Lane): SessionRef | undefined => upgradeLane(lane).sessionRef;
 
 /** The fields a lane record stores for a session: the ref itself and the `pane`/`tab` mirror. */
-export const sessionFields = (ref: SessionRef): Pick<Lane, "sessionRef" | "pane" | "tab"> => ({
+export const sessionFields = (ref: SessionRef): Pick<Lane, "sessionRef" | "pane" | "tab" | "machine"> => ({
   sessionRef: ref,
   pane: ref.id,
   ...(ref.container ? { tab: ref.container } : {}),
+  ...(refMachine(ref) ? { machine: refMachine(ref) } : {}),
 });
 
 const sameSession = (a: SessionRef | undefined, b: SessionRef): boolean =>

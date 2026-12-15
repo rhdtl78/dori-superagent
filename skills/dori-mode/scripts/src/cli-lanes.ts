@@ -15,7 +15,8 @@ const launch: Command = async ({ key, opt, need, ceiling, strings, values, deps 
     costUsd = ceiling("cost-limit");
   const thread = opt("thread"),
     model = opt("model"),
-    cwd = opt("cwd");
+    cwd = opt("cwd"),
+    machine = opt("on");
   const input: LaunchInput = {
     key: key ?? "",
     title: need("title"),
@@ -24,6 +25,7 @@ const launch: Command = async ({ key, opt, need, ceiling, strings, values, deps 
     ...(thread !== undefined ? { thread } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(cwd !== undefined ? { cwd } : {}),
+    ...(machine !== undefined ? { machine, needs: strings("needs") } : {}),
     budget: {
       ...(wallMinutes !== undefined ? { wallMinutes } : {}),
       ...(tokens !== undefined ? { tokens } : {}),
@@ -39,7 +41,9 @@ const launch: Command = async ({ key, opt, need, ceiling, strings, values, deps 
   }
   const r = await launchLane(deps, input);
   for (const warning of r.warnings) console.error(warning);
-  console.log(`LAUNCHED ${r.lane.key} pane=${r.lane.pane} tab=${r.lane.tab ?? "?"}`);
+  console.log(
+    `LAUNCHED ${r.lane.key} pane=${r.lane.pane} tab=${r.lane.tab ?? "?"}${r.lane.machine ? ` machine=${r.lane.machine}` : ""}`,
+  );
   console.log(r.startup);
   process.exit(r.startup.startsWith("STARTUP_OK") || r.startup.startsWith("STARTUP_DONE") ? 0 : 3);
 };

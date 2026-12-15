@@ -50,15 +50,15 @@ export class HcRuntime implements SessionRuntime {
   }
 
   create(spec: CreateSpec): Promise<SessionRef> {
-    return create(this.exec, spec, this.env["SHELL"] || "sh");
+    return create(this.exec, spec, spec.shell ?? (this.env["SHELL"] || "sh"));
   }
 
   start(ref: SessionRef, command: string): Promise<void> {
     return start(this.exec, ref.id, command);
   }
 
-  list(filter?: { readonly group?: string }): Promise<readonly SessionInfo[]> {
-    return list(this.exec, filter?.group);
+  list(filter?: { readonly group?: string; readonly remote?: boolean }): Promise<readonly SessionInfo[]> {
+    return list(this.exec, filter?.group, filter?.remote);
   }
 
   probe(ref: SessionRef): Promise<Probe> {
