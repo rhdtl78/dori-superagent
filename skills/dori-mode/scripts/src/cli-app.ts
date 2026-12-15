@@ -29,7 +29,11 @@ export const sendApp = async ({ values, opt }: Cli, text: string): Promise<void>
   const slackText = values["slack-text"] === undefined ? undefined : opt("slack-text") || die("--slack-text is empty");
   const hub = new AppHub();
   const message = fresh
-    ? await hub.start(values["project"] === undefined ? null : await resolveProject(hub, opt("project")), text, slackText)
+    ? await hub.start(
+        values["project"] === undefined ? null : await resolveProject(hub, opt("project")),
+        text,
+        slackText,
+      )
     : await hub.reply(conversationId(opt("thread"), "thread"), text, slackText);
   console.log(`SENT ${message.id} thread=${message.threadId} project=${message.project}`);
 };
