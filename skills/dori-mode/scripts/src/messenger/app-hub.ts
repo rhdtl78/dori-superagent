@@ -1,6 +1,14 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import {
+  confirmedKey,
+  type DeviceKey,
+  type DeviceKeyId,
+  deviceError,
+  deviceKey,
+  normalizeFingerprint,
+} from "./app-device.ts";
 import { guardText, MessengerError } from "./http.ts";
 import { isSlackTs } from "./slack.ts";
 
@@ -23,6 +31,9 @@ type HubReply = {
   messages?: OwnerMessage[];
   acked?: number;
   projects?: Project[];
+  keys?: unknown[];
+  keyId?: string;
+  status?: string;
   error?: string;
   name?: string;
   created?: boolean;
@@ -64,7 +75,11 @@ export class AppHub {
     } catch (e) {
       // A lost response may already have committed the send. Retry that exact draft, never an HTTP refusal.
       if (retry) return this.request(path, body);
-      throw new MessengerError(`app ${path}: ${oneLine(e instanceof Error ? e.message : String(e))}`, 0);
+      const reason = e instanceof Error && "code" in e && typeof e.code === "string" ? e.code : String(e);
+      throw new MessengerError(
+        `app ${path}: socket ${oneLine(this.unix)}: ${oneLine(reason)}; check that the hub is running and DORI_APP_HUB_SOCKET is correct`,
+        0,
+      );
     }
     // Once the hub has answered, even a truncated body must not cause a second POST.
     let reply: HubReply;
@@ -74,6 +89,10 @@ export class AppHub {
       throw new MessengerError(`app ${path}: HTTP ${response.status} invalid JSON`, response.status);
     }
     if (!response.ok) {
+      if (path === "devices" || path.startsWith("devices/")) {
+        const reason = path === "devices" ? "cannot list device keys" : deviceError(response.status);
+        throw new MessengerError(`app ${path}: HTTP ${response.status} ${reason}`, response.status);
+      }
       const code = typeof reply?.error === "string" ? oneLine(reply.error) : "unknown error";
       throw new MessengerError(`app ${path}: HTTP ${response.status} ${code}`, response.status, code);
     }
@@ -115,6 +134,27 @@ export class AppHub {
     if (!Array.isArray(reply?.projects) || !reply.projects.every(isProject))
       throw new MessengerError("app: invalid project list", status);
     return reply.projects;
+  }
+
+  async devices(): Promise<readonly DeviceKey[]> {
+    const { reply, status } = await this.request("devices");
+    if (!Array.isArray(reply?.keys)) throw new MessengerError("app: invalid device list", status);
+    return reply.keys.map(deviceKey);
+  }
+
+  async approveDevice(id: DeviceKeyId, fingerprint: string): Promise<DeviceKey> {
+    const confirmation = normalizeFingerprint(fingerprint);
+    const key = confirmedKey(await this.devices(), id, confirmation);
+    const { reply, status } = await this.request(`devices/${id}/approve`, {});
+    if (reply?.keyId !== id || reply.status !== "active")
+      throw new MessengerError("app: invalid device approval receipt", status);
+    return key;
+  }
+
+  async revokeDevice(id: DeviceKeyId): Promise<void> {
+    const { reply, status } = await this.request(`devices/${id}/revoke`, {});
+    if (reply?.keyId !== id || reply.status !== "revoked")
+      throw new MessengerError("app: invalid device revocation receipt", status);
   }
 
   async conversation(id: number): Promise<Conversation> {

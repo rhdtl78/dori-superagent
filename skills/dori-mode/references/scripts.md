@@ -195,6 +195,17 @@ Posts a message, or edits one with `--edit`. `--body-file` takes multi-line text
 
 Both app commands use the hub's local Unix socket (`DORI_APP_HUB_SOCKET`, default `~/.dori/app/lead.sock`). A send prints `SENT <messageId> thread=<conversation> project=<p<id>|->` only if the receipt matches the requested conversation, or for `--new` the requested project. It retries once with the same client id if no HTTP response arrives. Once the hub returns a status, even an unreadable body does not trigger a retry. Running the command again makes a **new** client id. A hub refusal prints its HTTP status and error and exits non-zero.
 
+### `dori app device ls [--json]` / `dori app device approve <keyId> --fingerprint <words>` / `dori app device revoke <keyId>`
+Use the same local lead socket to manage keys for owner project creation.
+
+**Prerequisite:** Enroll with a proof-v1 client that displays the fingerprint computed on the new device, such as the desktop app's enrollment screen. If the device cannot show its own fingerprint, **stop**. The live device enrollment flow has not yet been verified.
+
+1. Have the owner confirm the fingerprint shown on that device and the tailnet node name in the lead conversation.
+2. Run `dori app device ls`. Each line shows the key ID, node, fingerprint, quoted label, status (`pending`, `active` or `revoked`), then creation, approval, revocation and last-use times (`-` if absent). `--json` prints the key array. Find the pending key matching **both** the node and the fingerprint.
+3. Run `dori app device approve <keyId> --fingerprint "<words>"` with the fingerprint **from the owner**, not copied from the list. Supply all 20 ASCII hex digits. Only ASCII letter case, ASCII whitespace and hyphens are ignored. A mismatch, unknown key or non-pending state stops approval without a POST. Check the `APPROVED` line for the key ID, node, fingerprint and label.
+
+`dori app device revoke <keyId>` permanently revokes a pending or active key. For rotation, approve the replacement before revoking the old key. A node can have two active keys (HTTP 429 at the limit). On HTTP 404 (unknown key) or 409 (wrong state), list again and check the ID and status.
+
 ### `dori inbound app [--loop MIN]`
 After `INBOUND_READY app`, each poll also relays local outcomes for app-only asks, even if the hub is offline. Watch `^INBOUND` to include these lines:
 

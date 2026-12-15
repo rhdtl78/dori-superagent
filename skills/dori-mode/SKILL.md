@@ -120,4 +120,5 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 | `dori can-launch` | is there room for a new lane? exit 4 with the reasons if not |
 | `dori send` / `dori presence` / `dori transcribe` | messenger utilities: post or edit on Slack, Telegram or Discord; stay shown online; voice note to text |
 | `dori inbound app [--loop MIN]` / `dori send app` / `dori app project` | read and acknowledge owner messages through the local hub; reply or start a conversation in dori-app; list projects and move a conversation into one |
+| `dori app device ls [--json]` / `approve <keyId> --fingerprint <words>` / `revoke <keyId>` | Have the owner confirm the new device's displayed fingerprint and node in the lead conversation. Check the pending node with `ls`, then approve using the **owner's words**, never a fingerprint copied from `ls`. |
 | `dori ask app --thread ID` / `dori ask slack --to CHANNEL` | ask for an owner decision with `--kind choice\|multi\|text\|approve`; add `--wait` to block for the outcome |

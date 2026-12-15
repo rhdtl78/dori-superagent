@@ -65,6 +65,10 @@ const USAGE = `dori <command> [options]
   app project create --name SLUG [--client-id ID]
                                        a project that lives in the hub (no Slack channel)
   app project archive p<id>            off the app's list and read-only
+  app device ls [--json]               list device keys, nodes, fingerprints, labels, states and times
+  app device approve <keyId> --fingerprint <words>
+                                       approve a pending key with the fingerprint confirmed by the owner
+  app device revoke <keyId>            permanently revoke a pending or active key
   ask app --thread ID --kind choice|multi|text|approve --question TEXT [same question and wait flags as ask slack]
             [--slack-body TEXT]  context for the Slack copy only; the app card shows --body
                                        ask in a dori-app conversation; copy to its Slack thread only when the hub enables it
