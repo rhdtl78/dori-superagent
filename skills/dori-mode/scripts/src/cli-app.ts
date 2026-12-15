@@ -1,6 +1,7 @@
-/** dori send app and dori app project: the lead's side of the dori-app hub (rhdtl78/dori-app DESIGN.md 5.4.1). */
+/** dori send app and dori app: the lead's side of the dori-app hub. */
 import { createHash } from "node:crypto";
 import { type Cli, type Command, die } from "./cli-context.ts";
+import { type DeviceKey, isDeviceKeyId } from "./messenger/app-device.ts";
 import { AppHub, type Project, projectRef } from "./messenger/app-hub.ts";
 
 export const conversationId = (value: string | undefined, flag: string): number =>
@@ -43,9 +44,41 @@ const projectLine = (p: Project): string =>
     ...(p.archived ? ["archived"] : []),
   ].join(" ");
 
-const app: Command = async ({ key, positionals, values, opt }) => {
-  if (key !== "project") die("app supports: app project ls|attach|create|archive");
+const identity = (key: DeviceKey) => `${key.keyId} ${key.device} ${key.fingerprint} ${JSON.stringify(key.label)}`;
+
+// A base64url key ID can start with "-" or "--". Read the literal argument, not a parsed option.
+const device = async (hub: AppHub, args: readonly string[]): Promise<void> => {
+  const [, verb, id, flag, fingerprint] = args;
+  if (verb === "ls") {
+    if (args.length > 3 || (id !== undefined && id !== "--json")) die("usage: dori app device ls [--json]");
+    const keys = await hub.devices();
+    if (id === "--json") console.log(JSON.stringify(keys));
+    else {
+      for (const key of keys) {
+        const times = [key.createdAt, key.approvedAt, key.revokedAt, key.lastUsedAt];
+        console.log(`${identity(key)} ${key.status} ${times.map((time) => time ?? "-").join(" ")}`);
+      }
+    }
+    return;
+  }
+  if (verb !== "approve" && verb !== "revoke") return die("app device supports ls, approve and revoke");
+  if (!isDeviceKeyId(id)) return die("give a device keyId from dori app device ls");
+  if (verb === "approve") {
+    if (args.length !== 5 || flag !== "--fingerprint" || !fingerprint?.trim())
+      return die("approve requires --fingerprint <words> confirmed by the owner");
+    const key = await hub.approveDevice(id, fingerprint);
+    console.log(`APPROVED ${identity(key)}`);
+  } else {
+    if (args.length !== 3) die("usage: dori app device revoke <keyId>");
+    await hub.revokeDevice(id);
+    console.log(`REVOKED ${id}`);
+  }
+};
+
+const app: Command = async ({ key, positionals, values, opt, rest }) => {
   const hub = new AppHub();
+  if (key === "device") return device(hub, rest);
+  if (key !== "project") die("app supports: app project ls|attach|create|archive or app device ls|approve|revoke");
   const verb = positionals[1];
   if (verb === "ls") {
     const projects = await hub.projects();
