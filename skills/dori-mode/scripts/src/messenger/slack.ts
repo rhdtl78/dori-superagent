@@ -97,19 +97,25 @@ export class Slack {
     bytes: Uint8Array<ArrayBuffer>,
     threadTs?: string,
     title?: string,
+    signal?: AbortSignal,
   ): Promise<string> {
-    const slot = await this.call("files.getUploadURLExternal", { filename, length: bytes.byteLength });
+    const slot = await this.call("files.getUploadURLExternal", { filename, length: bytes.byteLength }, signal);
     const put = await withBackoff(this.http, this.clock, {
       method: "POST",
       url: String(slot["upload_url"]),
       body: bytes,
+      ...(signal && { signal }),
     });
     if (put.status !== 200) throw new MessengerError(`slack upload: ${put.status}`, put.status);
-    await this.call("files.completeUploadExternal", {
-      files: [{ id: slot["file_id"], title: title ?? filename }],
-      channel_id: channel,
-      ...(threadTs ? { thread_ts: threadTs } : {}),
-    });
+    await this.call(
+      "files.completeUploadExternal",
+      {
+        files: [{ id: slot["file_id"], title: title ?? filename }],
+        channel_id: channel,
+        ...(threadTs ? { thread_ts: threadTs } : {}),
+      },
+      signal,
+    );
     return String(slot["file_id"]);
   }
 

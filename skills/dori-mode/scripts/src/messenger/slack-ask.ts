@@ -50,7 +50,7 @@ export class AskStore {
     this.dir = join(stateDir, "asks");
   }
 
-  private file(id: string, suffix: string): string {
+  file(id: string, suffix: string): string {
     if (!isAskId(id)) throw new Error(`not an ask id: ${JSON.stringify(id)}`);
     return join(this.dir, `${id}${suffix}`);
   }
@@ -77,6 +77,7 @@ export class AskStore {
   /** Frees a reservation whose message never got posted. */
   release(id: string): void {
     rmSync(this.file(id, ".json"), { force: true });
+    rmSync(this.file(id, ".attach"), { recursive: true, force: true });
   }
 
   read(id: string): AskRecord | undefined {
