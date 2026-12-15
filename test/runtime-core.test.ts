@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { interactiveShellInFront, SHELLS } from "../src/runtime/foreground.ts";
 import { Runtimes } from "../src/runtime/registry.ts";
 import type { CreateSpec, ForegroundProcess, RuntimeKind, SessionRef, SessionRuntime } from "../src/runtime/types.ts";
-import { formatRef, openSession, parseRef } from "../src/runtime/types.ts";
+import { formatRef, openSession, parseMeshRef, parseRef } from "../src/runtime/types.ts";
 
 describe("parseRef / formatRef", () => {
   test.each([
@@ -41,6 +41,22 @@ describe("parseRef / formatRef", () => {
   ] as const)("formatRef gives %s and parses back", (want, ref) => {
     expect(formatRef(ref)).toBe(want.split(" ")[0] ?? "");
     expect(parseRef(formatRef(ref))).toEqual({ runtime: ref.runtime, id: ref.id });
+  });
+});
+
+describe("parseMeshRef", () => {
+  test.each([
+    ["hc:box-2/t2h", { runtime: "hc", id: "box-2/t2h" }],
+    ["box-2/t2h", { runtime: "hc", id: "box-2/t2h" }],
+    ["hc:t2h", undefined],
+    ["t2h", undefined],
+    ["hc:../t2h", undefined],
+    ["hc:a/b/t2h", undefined],
+    ["hc:Box/t2h", undefined],
+    ["herdr:box-2/t2h", undefined],
+    ["box-2/w1:p3", undefined],
+  ] as const)("parseMeshRef(%p)", (text, want) => {
+    expect(parseMeshRef(text)).toEqual(want);
   });
 });
 

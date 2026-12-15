@@ -107,6 +107,24 @@ describe("create / start / createGroup", () => {
     await expect(rt.create({ ...lane, env: { "-i": "x" } })).rejects.toThrow(/-i/);
     expect(fake.calls.some((c) => c[0] === "run")).toBe(false);
   });
+
+  test("a machine adds --on and a shell replaces the caller's; a machine name that is not one is refused before anything runs", async () => {
+    const { fake, rt } = rig({}, SH);
+    await rt.create({ ...lane, machine: "box-2", shell: "/bin/bash" });
+    const run = fake.calls.find((c) => c[0] === "run") ?? [];
+    expect(run.slice(run.indexOf("--on"), run.indexOf("--on") + 2)).toEqual(["--on", "box-2"]);
+    expect(run.at(-1)).toBe("/bin/bash");
+    await expect(rt.create({ ...lane, machine: "--rm" })).rejects.toThrow(/--rm/);
+    expect(fake.calls.filter((c) => c[0] === "run")).toHaveLength(1);
+  });
+});
+
+describe("list across machines", () => {
+  test("terminals of other machines are listed only when asked for", async () => {
+    const { rt } = rig({ t1: terminal(), "box-2/t5": terminal() });
+    expect((await rt.list()).map((s) => s.ref.id)).toEqual(["t1"]);
+    expect((await rt.list({ remote: true })).map((s) => s.ref.id)).toEqual(["t1", "box-2/t5"]);
+  });
 });
 
 describe("slugName", () => {

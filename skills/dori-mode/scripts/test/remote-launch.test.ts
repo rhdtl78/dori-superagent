@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { formatRef, parseRef } from "../../../../src/runtime/types.ts";
+import { formatRef, parseMeshRef } from "../../../../src/runtime/types.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
+import { adoptLane } from "../src/launch-adopt.ts";
 import { LaunchError, launchLane } from "../src/launch.ts";
 import type { Lane } from "../src/registry.ts";
 import type { Runner } from "../src/run.ts";
@@ -33,7 +35,7 @@ const deps = (probeOut = probe()): FlowDeps => {
     laneRuntime: "hc",
     leadPane: "t96",
     leadMachine: "worklab-pve",
-    defaultCwd: "/home/test/projects/app",
+    defaultCwd: join(homedir(), "projects/app"),
     machines: { "worklab-mbp": { home: "/Users/kether", shell: "/bin/zsh", pathDirs: ["$HOME/.bun/bin"] } },
   });
   const inner = fakeRunner(world);
@@ -98,6 +100,15 @@ test("a launch without --on stays on this host", async () => {
   expect(world.calls.some((c) => c[1] === "exec")).toBe(false);
 });
 
+test("a lane already running on another machine is adopted with its machine recorded", async () => {
+  const d = deps();
+  await adoptLane(d, { ...input(), key: "adopted-remote", pane: "hc:worklab-mbp/t9" });
+
+  const lane = await d.registry.read("adopted-remote");
+  expect(lane?.sessionRef).toEqual({ runtime: "hc", id: "worklab-mbp/t9" });
+  expect(lane?.machine).toBe("worklab-mbp");
+});
+
 test("sessions on another machine are listed only when a lane owns them", async () => {
   world.terminals = {
     t1: hcTerm(),
@@ -105,7 +116,9 @@ test("sessions on another machine are listed only when a lane owns them", async 
     "worklab-mbp/t3": hcTerm(),
   };
   const d = deps();
-  const owned: Pick<Lane, "sessionRef"> = { sessionRef: parseRef("hc:worklab-mbp/t2") ?? { runtime: "hc", id: "" } };
+  const owned: Pick<Lane, "sessionRef"> = {
+    sessionRef: parseMeshRef("hc:worklab-mbp/t2") ?? { runtime: "hc", id: "" },
+  };
 
   const ids = async (lanes: (typeof owned)[]) =>
     (await listSessions(runtimesOf(d), { lanes })).map((s) => formatRef(s.ref));

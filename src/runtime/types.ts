@@ -102,13 +102,20 @@ export interface SessionRuntime {
 const BARE_HERDR = /^w[0-9A-Za-z]+:p[0-9A-Za-z]+$/;
 /**
  * Id shape after each prefix: a herdr pane, or a local hc terminal address. hc numbers terminals in base 36 (`t7`,
- * `t1b`, `t2h`), behind `<machine>/` for a terminal that runs on another machine of the mesh.
+ * `t1b`, `t2h`). Another machine's `<machine>/<address>` is not a ref: the id names the session's inbox file.
  */
-const HC_ADDRESS = /^([a-z0-9][a-z0-9-]*\/)?t[0-9a-z]+$/;
+const HC_ADDRESS = /^t[0-9a-z]+$/;
+const HC_MESH_ADDRESS = /^(?:hc:)?([a-z0-9][a-z0-9-]*\/t[0-9a-z]+)$/;
 
 /** The machine an hc terminal runs on; undefined for a local one. */
 export const refMachine = (ref: SessionRef): string | undefined =>
   ref.runtime === "hc" && ref.id.includes("/") ? ref.id.slice(0, ref.id.indexOf("/")) : undefined;
+
+/** A lane's terminal on another machine, `hc:<machine>/<address>` or the bare mesh address; for the skill's lanes, whose ids name no inbox file. */
+export const parseMeshRef = (text: string): SessionRef | undefined => {
+  const id = HC_MESH_ADDRESS.exec(text)?.[1];
+  return id === undefined ? undefined : { runtime: "hc", id };
+};
 /** An omo-host session is named by its durable session id (a UUID), never by the host's per-epoch `rpc-N` handle. */
 const DURABLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID_SHAPES: Readonly<Record<RuntimeKind, RegExp>> = { herdr: BARE_HERDR, hc: HC_ADDRESS, "omo-host": DURABLE_ID };
