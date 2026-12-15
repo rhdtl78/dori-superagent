@@ -92,7 +92,9 @@ export const guardTick = (s: HostSample, t: GuardThresholds, state: GuardState):
     );
     state.alerting = alerting;
   }
-  const ready = s.load1 < t.loadOk;
+  // Hysteresis: a ready host turns busy only halfway from loadOk to loadAlert, so load hovering near loadOk does not wake every subscribed session with flapping events.
+  const busyAt = t.loadOk + (t.loadAlert - t.loadOk) / 2;
+  const ready = s.load1 < (state.computeReady === true ? busyAt : t.loadOk);
   if (ready !== state.computeReady) {
     out.push(
       ready
