@@ -44,6 +44,26 @@ test("the host guard alerts on low disk, clears when it recovers, and flips comp
   expect(recovered.slice(1)).toEqual(["HOST_GUARD COMPUTE_BUSY load 120"]);
 });
 
+test("compute readiness stays ready until load is halfway from loadOk to loadAlert and returns only below loadOk", () => {
+  const t = { loadAlert: 16, loadOk: 8, memFreeMinPct: 20, diskFreeMinGb: 50, panesMax: 20 };
+  const st = { alerting: false } as { alerting: boolean; computeReady?: boolean };
+  const at = (load1: number) => guardTick({ load1, memFreePct: 50, diskFreeGb: 200, swapFreeGb: 4, panes: 5 }, t, st);
+  expect(at(5)).toEqual(["HOST_GUARD COMPUTE_READY load 5 < 8"]);
+  expect(at(11)).toEqual([]);
+  expect(at(12)).toEqual(["HOST_GUARD COMPUTE_BUSY load 12"]);
+  expect(at(9)).toEqual([]);
+  expect(at(7)).toEqual(["HOST_GUARD COMPUTE_READY load 7 < 8"]);
+});
+
+test("compute readiness keeps a single threshold when loadOk is not below loadAlert", () => {
+  const t = { loadAlert: 8, loadOk: 16, memFreeMinPct: 20, diskFreeMinGb: 50, panesMax: 20 };
+  const st = { alerting: false } as { alerting: boolean; computeReady?: boolean };
+  const at = (load1: number) => guardTick({ load1, memFreePct: 50, diskFreeGb: 200, swapFreeGb: 4, panes: 5 }, t, st);
+  expect(at(13)).toEqual(["HOST_GUARD ALERT load 13 > 8", "HOST_GUARD COMPUTE_READY load 13 < 16"]);
+  expect(at(13)).toEqual([]);
+  expect(at(13)).toEqual([]);
+});
+
 test("on Linux the host guard reports 0% free when MemAvailable is 0", async () => {
   const s = await sampleHost(
     linuxHost("MemTotal:       16000000 kB\nMemFree:               0 kB\nMemAvailable:          0 kB\n"),
