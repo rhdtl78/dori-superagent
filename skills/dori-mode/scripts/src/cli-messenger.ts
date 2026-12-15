@@ -191,10 +191,13 @@ const slackSocket = (
 const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   const minutes = loopMinutes();
   if (values["socket"] && key !== "slack") die("--socket is for slack only");
-  if (key === "app")
-    return await appInboundLoop(new AppHub(), minutes, async (line) => {
+  if (key === "app") {
+    const print = async (line: string) => {
       await Bun.write(Bun.stdout, `${line}\n`);
-    });
+    };
+    const relay = relayAnswersElsewhere({ store: new AskStore(config.stateDir), clock: realClock, print });
+    return await appInboundLoop(new AppHub(), minutes, print, undefined, relay);
+  }
   if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
   if (key !== "slack") die("inbound supports slack, telegram or app");
   const ledger = new ThreadLedger(`${config.stateDir}/slack-threads.json`);

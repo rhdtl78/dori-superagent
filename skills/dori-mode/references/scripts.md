@@ -180,6 +180,15 @@ Posts a message, or edits one with `--edit`. `--body-file` takes multi-line text
 Both app commands use the hub's local Unix socket (`DORI_APP_HUB_SOCKET`, default `~/.dori/app/lead.sock`). A send prints `SENT <messageId> thread=<conversation> project=<p<id>|->` only if the receipt matches the requested conversation, or for `--new` the requested project. It retries once with the same client id if no HTTP response arrives. Once the hub returns a status, even an unreadable body does not trigger a retry. Running the command again makes a **new** client id. A hub refusal prints its HTTP status and error and exits non-zero.
 
 ### `dori inbound app [--loop MIN]`
+After `INBOUND_READY app`, each poll also relays local outcomes for app-only asks, even if the hub is offline. Watch `^INBOUND` to include these lines:
+
+```
+INBOUND_ANSWER build choice {"choice":"A","via":"app-qa"} app 7
+INBOUND_CANCELLED deploy app 7 {"by":"owner","via":"app-qa"}
+```
+
+Here `7` is the conversation id. An owner cancellation stops the work waiting for the answer. The `.relayed` marker prevents a second delivery, including across restarts. An ask with a Slack copy belongs to `inbound slack` instead, even when answered from the app.
+
 Prints `INBOUND_READY app`, then one line per unacknowledged owner message, oldest first. The hub also delivers replies the owner types in Slack under an app copy. When this Dori posted the root with `dori_app_message` metadata, `dori inbound slack` skips only those human owner replies, without adding eyes. Guests and bots still print. With `DORI_SLACK_OWNER_ID` unset, Slack skips nothing for the hub. Slack checks the root before recording the reply in the ledger. If the check fails or takes more than five seconds, it warns, prints the reply and retries the check on the next reply. The last field is the full text as a JSON string, including escaped newlines:
 
 ```
@@ -231,6 +240,18 @@ INBOUND_CANCELLED <id> <channel> <ts> {"by":"owner","via":"slack"}
 
 It means the work waiting on that answer is not to be done. A cancel from another surface (`dori ask answer --cancel --via NAME`) is relayed as the same line with `"via":"<NAME>"`. The lead's own `dori ask cancel` prints no line.
 
+### `dori ask app --thread ID --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--option-note N=TEXT ...] [--allow-other] [--body TEXT | --body-file FILE|-] [--recommend N] [--id ID] [--wait [--timeout S]]`
+Ask in an existing dori-app conversation, not a Slack channel. Use its positive decimal id, not `--to`. For example:
+
+```sh
+dori ask app --thread 7 --id build --kind choice --question "Which build?" --option A --option B
+dori ask answer build --via app-qa --choice A
+```
+
+The CLI reads `GET /lead/conversations/7` and `GET /lead/config` over the local hub socket. An unknown conversation or invalid reply reserves nothing. The question goes into `<stateDir>/asks/<id>.json` with `app.threadId` set to `7`, `posted` set to `{"channel":"app","ts":"7"}` and its original `askedAt` time. The app reads that record directly. With copies off or no Slack thread, no Slack credentials are needed and the CLI prints `ASKED build 7`.
+
+Only when `slackCopy` is true and the conversation has a Slack thread does the CLI also post there with the same controls as `ask slack`. It keeps `app.threadId`, replaces `posted` with the Slack place and prints `ASKED <id> <Slack ts>`. An unconfirmed Slack post warns and leaves the app question open; do not post again. All kinds, options, `--wait` results and timeout codes are as below.
+
 ### `dori ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--option-note N=TEXT ...] [--allow-other] [--body TEXT | --body-file FILE|-] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]`
 Posts a question with real controls, the kinds the omo TUI asks, and prints `ASKED <id> <ts>`. `--body` (or `--body-file`, `-` for stdin) is the question's context, shown under the question, which is then bold, as paragraph and list blocks, and it stays in the answered and cancelled message. `--option-note N=TEXT` (repeatable, N the 1-based option number) adds a one-line note to option N (the answer stays its label): it is shown as the option's description under its text, in the radio buttons, checkboxes or dropdown (at most 75 characters). `--recommend N` (1-based) marks that option as recommended, with no emoji: `(recommended)` follows its text.
 
@@ -247,12 +268,16 @@ Labels are 1 to 75 characters and distinct. Slack wraps an option's text and not
 `--wait` blocks until the ask is settled and then prints the answer JSON on stdout (exit 0), so a lane or script can ask synchronously. An ask the lead cancelled (`dori ask cancel`, or a cancel recorded before cancels named who) prints `CANCELLED <id>` on stderr and exits 3; one the owner declined prints `CANCELLED_BY_OWNER <id>` and exits 4; `--timeout S` gives up after S seconds with `TIMEOUT <id>` on stderr and exit 2, leaving the ask open.
 
 ### `dori ask repair <id> [--to CHANNEL]`
+For an app-only ask there are no Slack controls to repair. Prints `REPAIRED <id> <conversation>` without changing the record or calling Slack.
+
 Finishes a half-posted ask. Every Slack call of `dori ask` times out (`DORI_ASK_SLACK_TIMEOUT_MS`, default 20 s); when the post's answer is lost the CLI exits 1 with `dori ask repair <id>`, and when the controls fail the ask is still posted and answerable from the kiosk or the app. `repair` finds a question with no recorded place by its ask id in the channel (or thread) history, records it, adds the controls (or the settled message) and prints `REPAIRED <id> <ts>`; a question Slack never got is reported and nothing is posted. `--to` names the channel for asks stored before they recorded it; such older questions carry no id and are matched by the bot's own message with the question's text, only when exactly one matches. A post is never retried (a 5xx or a lost answer may come after Slack posted it). Repair reads every page of `conversations.history` or `conversations.replies`, so the bot needs the read scope of that conversation type (`channels:history`, `groups:history`, `im:history`).
 
 ### `dori ask cancel <id>`
-The lead's cancel: settles an open ask as cancelled with `"by":"lead"`, shows the question cancelled in Slack (controls removed) and prints `CANCELLED <id>`; inbound prints no line for it. If that `chat.update` fails the ask stays cancelled; running the command again repeats only the update. An ask already answered is refused (exit 1), and so is an id outside the allowlist.
+The lead's cancel: settles an open ask as cancelled with `"by":"lead"`, updates the Slack message if present (controls removed) and prints `CANCELLED <id>`; inbound prints no line for it. If that `chat.update` fails the ask stays cancelled; running the command again repeats only the update. An ask already answered is refused (exit 1), and so is an id outside the allowlist.
 
 ### `dori ask answer <id> --via NAME (--decision approve|deny [--reason TEXT] | --choice LABEL ... | --text TEXT | --cancel)`
+The hub uses `--via app-<device>`. For an app-only ask, `inbound app` handles the relay below without any Slack calls. The Slack update and `inbound slack` apply only when `posted` names a Slack message.
+
 Answers an open, posted ask from another surface the owner trusts (e.g. a kiosk on the tailnet), never as a Slack user: the answer must fit the ask's kind and use only its own option labels (one `--choice` for a choice ask, one or more for multi, stored in option order; no other answer). The outcome records `via` (1-32 lowercase letters, digits or `-`), and its `user` is then that surface name, not a Slack user id; it prints `ANSWERED <id>`, and an unknown, unposted or already settled ask exits 1 with the reason on stderr. A `<id>.via` marker is taken before the outcome, and only those asks are polled. A running `dori inbound slack` relays it within seconds: the `INBOUND_ANSWER` line a click prints with `"via":"<via>"` added to its JSON (a click's line has no `via`), then the message shown answered with `<via>에서 응답` instead of the clicker. A `<id>.relayed` marker, created once, keeps two inbounds or a restart from relaying it twice; a click that settled first is closed without a line; a one-shot `inbound slack` relays what is waiting and exits.
 
 `--cancel`, with no answer flag, is the owner declining on that surface: the outcome is `{"cancelled":true,"by":"owner","via":"<via>","at":"..."}`, it prints `CANCELLED <id>`, `--wait` exits 4, and inbound relays it once as `INBOUND_CANCELLED <id> <channel> <ts> {"by":"owner","via":"<via>"}` with the question shown as `<via>에서 취소`. A repeated cancel is refused as already settled; a lead cancel that settled first is closed without a line.

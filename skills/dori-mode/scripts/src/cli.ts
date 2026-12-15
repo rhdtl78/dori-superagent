@@ -63,18 +63,20 @@ const USAGE = `dori <command> [options]
   app project create --name SLUG [--client-id ID]
                                        a project that lives in the hub (no Slack channel)
   app project archive p<id>            off the app's list and read-only
+  ask app --thread ID --kind choice|multi|text|approve --question TEXT [same question and wait flags as ask slack]
+                                       ask in a dori-app conversation; copy to its Slack thread only when the hub enables it
   ask slack --to CHANNEL --kind choice|multi|text|approve --question TEXT [--option LABEL ...] [--allow-other]
             [--body TEXT | --body-file FILE|-] [--option-note N=TEXT ...] [--recommend N] [--thread TS] [--id ID] [--wait [--timeout S]]
                                        --body: context under the question; --option-note: one line shown with option N; --recommend: option number
                                        post a question with Slack controls, print ASKED <id> <ts> (--wait: then the answer JSON)
   ask answer <id> --via NAME (--decision approve|deny [--reason TEXT] | --choice LABEL ... | --text TEXT | --cancel)
                                        answer an open question from another surface (e.g. a kiosk), or --cancel: the owner
-                                       will not answer; inbound slack relays it like a click
-  ask cancel <id>                      (the lead) cancel an open question and show it cancelled in Slack
-  ask repair <id> [--to CHANNEL]       finish a half-posted question: find it by its id, record it, add the controls
+                                       will not answer; inbound app or slack relays it like a click
+  ask cancel <id>                      (the lead) cancel an open question and update any Slack message
+  ask repair <id> [--to CHANNEL]       restore Slack controls or settled text; no change for an app-only question
   presence <slack|discord>             keep the account shown as online until stopped
   transcribe <audio-file>              run hooks.transcribe and print the text
-  inbound app [--loop MIN]             print owner messages from the local hub, then acknowledge them
+  inbound app [--loop MIN]             relay app-only ask outcomes; print and acknowledge owner messages from the local hub
   inbound slack|telegram [--loop MIN] [--socket]
                                       print INBOUND lines: Slack unread thread replies (--socket: also DMs and @mentions over
                                       Socket Mode) / Telegram owner DMs, edits and media + configured topic

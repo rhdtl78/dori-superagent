@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { type Cli, type Command, die } from "./cli-context.ts";
 import { AppHub, type Project, projectRef } from "./messenger/app-hub.ts";
 
-const conversationId = (value: string | undefined, flag: string): number =>
+export const conversationId = (value: string | undefined, flag: string): number =>
   /^[1-9]\d*$/.test(value ?? "") && Number.isSafeInteger(Number(value))
     ? Number(value)
     : die(`--${flag} must be a conversation id, a whole number above 0`);

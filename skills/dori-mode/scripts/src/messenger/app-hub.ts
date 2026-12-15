@@ -16,6 +16,7 @@ export type Project = {
   conversationCount: number;
 };
 type Moved = { conversation: number; project: ProjectRef; moved: boolean };
+type Conversation = { id: number; project: ProjectRef; slack: { channel: string; rootTs: string } | null };
 type HubReply = {
   message?: Receipt;
   messages?: OwnerMessage[];
@@ -25,7 +26,8 @@ type HubReply = {
   name?: string;
   created?: boolean;
   archived?: boolean;
-} & Partial<Moved>;
+  slackCopy?: boolean;
+} & Partial<Moved & Conversation>;
 const ACK_LIMIT = 100;
 
 const positive = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) > 0;
@@ -108,6 +110,30 @@ export class AppHub {
     return reply.projects;
   }
 
+  async conversation(id: number): Promise<Conversation> {
+    const { reply, status } = await this.request(`conversations/${id}`);
+    const slack = reply?.slack;
+    if (
+      reply?.id !== id ||
+      !positive(id) ||
+      !isRef(reply.project) ||
+      (slack !== null &&
+        (typeof slack?.channel !== "string" ||
+          !/^\S+$/.test(slack.channel) ||
+          slack.channel === "app" ||
+          typeof slack.rootTs !== "string" ||
+          !/^\S+$/.test(slack.rootTs)))
+    )
+      throw new MessengerError("app: invalid conversation", status);
+    return { id, project: reply.project, slack };
+  }
+
+  async config(): Promise<{ slackCopy: boolean }> {
+    const { reply, status } = await this.request("config");
+    if (typeof reply?.slackCopy !== "boolean") throw new MessengerError("app: invalid config", status);
+    return { slackCopy: reply.slackCopy };
+  }
+
   /** Makes a project that lives only in the hub; the same `clientId` again returns it. */
   async create(name: string, clientId: string): Promise<{ project: ProjectRef; name: string; created: boolean }> {
     const { reply, status } = await this.request("projects", { name, clientId }, true);
@@ -155,10 +181,12 @@ export const appInboundLoop = async (
   minutes: number,
   print: (line: string) => Promise<void>,
   sleep: (ms: number) => Promise<void> = (ms) => Bun.sleep(ms),
+  relay?: () => Promise<void>,
 ): Promise<void> => {
   const told = new Set<string>();
   await print("INBOUND_READY app");
   for (;;) {
+    await relay?.();
     try {
       // Deduplicate only within this poll: a later poll may legitimately replay an unacknowledged id.
       const printed = new Set<number>();

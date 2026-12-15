@@ -44,7 +44,9 @@ const socketUrl = (): string => {
   return `ws://127.0.0.1:${server.port}`;
 };
 
+const localFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  if (String(input).startsWith("http://hub/lead/") && init && "unix" in init) return localFetch(input, init);
   const method = String(input).split("/").pop() ?? "";
   const raw = typeof init?.body === "string" ? init.body : "";
   const body = raw.startsWith("{") ? JSON.parse(raw) : Object.fromEntries(new URLSearchParams(raw));
