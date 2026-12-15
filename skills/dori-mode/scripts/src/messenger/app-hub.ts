@@ -84,20 +84,26 @@ export class AppHub {
    * A reply in a conversation; the hub knows its project. The receipt names the conversation the reply is in now, which
    * differs from the requested id when that conversation was folded into another, so it is reported, not refused.
    */
-  async reply(threadId: number, text: string): Promise<Receipt> {
-    return this.post({ threadId }, text);
+  async reply(threadId: number, text: string, slackText?: string): Promise<Receipt> {
+    return this.post({ threadId }, text, slackText);
   }
 
   /**
    * A conversation the lead opens: in a project, or project-less (the owner's DM) without one. A retry the hub answers
    * with the stored conversation reports that conversation's project now, which a move may have changed.
    */
-  async start(project: number | null, text: string): Promise<Receipt> {
-    return this.post({ new: true, ...(project === null ? {} : { project }) }, text);
+  async start(project: number | null, text: string, slackText?: string): Promise<Receipt> {
+    return this.post({ new: true, ...(project === null ? {} : { project }) }, text, slackText);
   }
 
-  private async post(target: object, text: string): Promise<Receipt> {
-    const draft = { ...target, text: guardText(text), clientId: crypto.randomUUID() };
+  /** `slackText` is the wording of the Slack copy; the app shows `text`. A hub without that field ignores it. */
+  private async post(target: object, text: string, slackText?: string): Promise<Receipt> {
+    const draft = {
+      ...target,
+      text: guardText(text),
+      ...(slackText === undefined ? {} : { slackText: guardText(slackText) }),
+      clientId: crypto.randomUUID(),
+    };
     const { reply, status } = await this.request("messages", draft, true);
     const message = reply?.message;
     if (!message || !validIds(message)) throw new MessengerError("app: invalid message receipt", status);
