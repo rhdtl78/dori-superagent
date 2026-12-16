@@ -1,0 +1,25 @@
+name: probe-macos
+
+# TEMPORARY (issue #48): one-off probe of which hosted macOS pools hand out a runner right now.
+# Lives only on branch feature/issue-48 and is reverted right after the run.
+on:
+  push:
+    branches: [feature/issue-48]
+    paths: [.github/workflows/probe-macos.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [macos-latest, macos-15, macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 20
+    steps:
+      - run: |
+          date -u +%FT%TZ
+          uname -m
+          sw_vers -productVersion
