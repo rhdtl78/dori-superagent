@@ -24,7 +24,7 @@ const USAGE = `dori <command> [options]
   attach <key> [--print]               watch an omo-host lane: an hc terminal running omo's attached TUI client (--print: the command only)
   sync   [--write]                     registry vs live panes; read-only unless --write
   boot                                 read-only check after a restart: Slack auth, vanished panes, journals, open worklog items, stale watches
-  report <key> --kind milestone|blocker|question|halted|done --text TEXT
+  report <key> --kind milestone|blocker|question|halted|done --text TEXT [--step I/N]
                                        append a durable progress report and print its [REPORT] line
   checkpoint <key> --step ID --result TEXT --evidence PATH [--remote-effect RECEIPT]...
                                        record a completed step once; a conflicting rewrite is refused

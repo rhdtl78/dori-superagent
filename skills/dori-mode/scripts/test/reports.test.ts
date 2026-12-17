@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { freshnessTick } from "../src/freshness.ts";
-import { parseEvent, ReportError, Reports, reportLine } from "../src/reports.ts";
+import { parseEvent, parseStep, ReportError, Reports, reportLine } from "../src/reports.ts";
 import { statusOf, type Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -71,6 +71,25 @@ test("the printed line carries no terminal controls, while the journal keeps the
   // Then only printable text reaches the terminal, and the record is unchanged.
   expect(reportLine(report)).toBe(`[REPORT] ${lane.key} | milestone | tests passed all green done`);
   expect(new Reports(state.dir).read(lane.key)?.lastReport?.text).toBe(text);
+});
+
+test("a report's optional step survives the journal and an old report has none", () => {
+  // Given a stepped milestone followed by an unstepped one.
+  reports.report(lane.key, "milestone", "built", T0, parseStep("2/4"));
+  expect(new Reports(state.dir).read(lane.key)?.lastReport?.step).toEqual({ index: 2, total: 4 });
+  reports.report(lane.key, "milestone", "more", T0);
+  // Then the later report carries no step and the journal line has no step key.
+  expect(new Reports(state.dir).read(lane.key)?.lastReport?.step).toBeUndefined();
+  expect(readFileSync(reports.path(lane.key), "utf8").trim().split("\n")[1]).not.toContain("step");
+});
+
+test.each(["0/4", "5/4", "2", "a/b", "2/", "-1/4", "1.5/4"])("rejects the malformed step %s", (step) => {
+  expect(() => parseStep(step)).toThrow(ReportError);
+});
+
+test("a journal record with an invalid step is refused, not read as unstepped", () => {
+  const line = '{"type":"report","key":"report-lane","at":"2026-01-01","kind":"milestone","text":"ok","step":{"index":3,"total":2}}';
+  expect(() => parseEvent(line, lane.key)).toThrow(ReportError);
 });
 
 test.each(["../escape", "/root", "x", "bad key"])("rejects invalid lane path %s", (key) => {

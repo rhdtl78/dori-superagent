@@ -95,6 +95,7 @@ export const prepareLaunch = async (
     input.machine === undefined ? undefined : remoteTarget(deps.config, runtimesOf(deps).lane.kind, input.machine);
   const laneCwd = remote ? remoteCwd(remote, cwd) : cwd;
   if (remote) await refuseUnready(deps.run, remote, laneCwd, input.needs ?? []);
+  const device = input.machine ?? deps.config.leadMachine;
   const draft: Lane = {
     key: input.key,
     title: input.title,
@@ -102,6 +103,7 @@ export const prepareLaunch = async (
     brief: input.brief,
     done: input.done,
     cwd: laneCwd,
+    ...(device === undefined ? {} : { device }),
     model,
     openedAt: iso(deps.clock),
     reportProtocol: "jsonl-v1",

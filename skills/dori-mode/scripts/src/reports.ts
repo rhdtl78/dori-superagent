@@ -5,12 +5,15 @@ import { LANE_KEY } from "./registry.ts";
 
 export type ReportKind = "milestone" | "blocker" | "question" | "halted" | "done";
 export type ProgressState = "running" | "blocked" | "halted" | "done" | "stalled";
+/** Where a milestone sits in the lane's own plan: `--step 2/4` is step 2 of 4. */
+export type Step = { readonly index: number; readonly total: number };
 export type Report = {
   readonly type: "report";
   readonly key: string;
   readonly at: string;
   readonly kind: ReportKind;
   readonly text: string;
+  readonly step?: Step;
 };
 export type Activity = {
   readonly type: "activity";
@@ -69,6 +72,24 @@ export const reportLine = (report: Report): string =>
     // biome-ignore lint/suspicious/noControlCharactersInRegex: the pattern deliberately matches control characters to reject or strip them
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")}`;
 
+const isStep = (value: unknown): value is Step =>
+  typeof value === "object" &&
+  value !== null &&
+  "index" in value &&
+  "total" in value &&
+  Number.isSafeInteger(value.index) &&
+  Number.isSafeInteger(value.total) &&
+  (value.index as number) >= 1 &&
+  (value.index as number) <= (value.total as number);
+
+/** `i/n` from `dori report --step`: 1 <= i <= n. */
+export const parseStep = (text: string): Step => {
+  const match = /^(\d{1,6})\/(\d{1,6})$/.exec(text);
+  const step = { index: Number(match?.[1]), total: Number(match?.[2]) };
+  if (!isStep(step)) throw new ReportError(`--step must be i/n with 1 <= i <= n, got "${text}"`);
+  return step;
+};
+
 export const parseEvent = (line: string, key: string): LaneEvent => {
   const value: unknown = JSON.parse(line);
   if (
@@ -88,6 +109,10 @@ export const parseEvent = (line: string, key: string): LaneEvent => {
   }
   const common = { key, at: value.at, text: value.text };
   if (value.type === "report" && "kind" in value && isReportKind(value.kind)) {
+    if ("step" in value && value.step !== undefined) {
+      if (!isStep(value.step)) throw new ReportError(`invalid report step for ${key}`);
+      return { ...common, type: "report", kind: value.kind, step: { index: value.step.index, total: value.step.total } };
+    }
     return { ...common, type: "report", kind: value.kind };
   }
   if (value.type === "activity" && "state" in value && (value.state === "running" || value.state === "stalled")) {
@@ -141,8 +166,15 @@ export class Reports {
     appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: "utf8", mode: 0o600 });
   }
 
-  report(key: string, kind: ReportKind, text: string, now: number): Report {
-    const report: Report = { type: "report", key, kind, text: text.trim(), at: new Date(now).toISOString() };
+  report(key: string, kind: ReportKind, text: string, now: number, step?: Step): Report {
+    const report: Report = {
+      type: "report",
+      key,
+      kind,
+      text: text.trim(),
+      at: new Date(now).toISOString(),
+      ...(step === undefined ? {} : { step }),
+    };
     this.append(report);
     return report;
   }

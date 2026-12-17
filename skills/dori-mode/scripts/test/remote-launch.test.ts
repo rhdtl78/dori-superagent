@@ -71,6 +71,14 @@ test("a lane launched --on a machine opens its terminal there, records the machi
   expect(hcSent(world)[0]).not.toContain(brief);
 });
 
+test("a lane records the machine it runs on as device: its --on machine, or this host's leadMachine", async () => {
+  const d = deps();
+  const { lane: remote } = await launchLane(d, { ...input(), machine: "worklab-mbp" });
+  expect((await d.registry.read(remote.key))?.device).toBe("worklab-mbp");
+  const { lane: local } = await launchLane(d, { ...input(), key: "local-lane" });
+  expect((await d.registry.read(local.key))?.device).toBe("worklab-pve");
+});
+
 test("a brief that cannot be sent to the machine closes the terminal just opened and starts nothing", async () => {
   const d = deps();
   const failing: Runner = async (argv, opts) =>
