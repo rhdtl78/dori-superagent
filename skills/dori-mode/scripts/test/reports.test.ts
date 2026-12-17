@@ -88,7 +88,8 @@ test.each(["0/4", "5/4", "2", "a/b", "2/", "-1/4", "1.5/4"])("rejects the malfor
 });
 
 test("a journal record with an invalid step is refused, not read as unstepped", () => {
-  const line = '{"type":"report","key":"report-lane","at":"2026-01-01","kind":"milestone","text":"ok","step":{"index":3,"total":2}}';
+  const line =
+    '{"type":"report","key":"report-lane","at":"2026-01-01","kind":"milestone","text":"ok","step":{"index":3,"total":2}}';
   expect(() => parseEvent(line, lane.key)).toThrow(ReportError);
 });
 

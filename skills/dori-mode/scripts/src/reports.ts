@@ -111,7 +111,12 @@ export const parseEvent = (line: string, key: string): LaneEvent => {
   if (value.type === "report" && "kind" in value && isReportKind(value.kind)) {
     if ("step" in value && value.step !== undefined) {
       if (!isStep(value.step)) throw new ReportError(`invalid report step for ${key}`);
-      return { ...common, type: "report", kind: value.kind, step: { index: value.step.index, total: value.step.total } };
+      return {
+        ...common,
+        type: "report",
+        kind: value.kind,
+        step: { index: value.step.index, total: value.step.total },
+      };
     }
     return { ...common, type: "report", kind: value.kind };
   }
