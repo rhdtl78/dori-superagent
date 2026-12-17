@@ -2,18 +2,21 @@
 import { CheckpointError, Checkpoints } from "./checkpoints.ts";
 import { type Cli, type Command, die } from "./cli-context.ts";
 import { isLessonOutcome, LessonError, Lessons } from "./lessons.ts";
-import { isReportKind, ReportError, Reports, reportLine } from "./reports.ts";
+import { isReportKind, parseStep, ReportError, Reports, reportLine } from "./reports.ts";
 import { realClock, runtimesOf } from "./run.ts";
 import { Worklog, WorklogError } from "./worklog.ts";
 
 /** Journal errors are the user's input refused: one line, never a stack. */
 export const journalErrors = [CheckpointError, LessonError, ReportError, WorklogError] as const;
 
-const report: Command = async ({ key, need, lane, config }) => {
+const report: Command = async ({ key, need, opt, lane, config }) => {
   const target = await lane(key ?? die("report needs a lane key"));
   const kind = need("kind");
   if (isReportKind(kind)) {
-    console.log(reportLine(new Reports(config.stateDir).report(target.key, kind, need("text"), realClock.now())));
+    const step = opt("step");
+    const parsed = step === undefined ? undefined : parseStep(step);
+    const reports = new Reports(config.stateDir);
+    console.log(reportLine(reports.report(target.key, kind, need("text"), realClock.now(), parsed)));
   } else die("--kind must be milestone, blocker, question, halted or done");
 };
 

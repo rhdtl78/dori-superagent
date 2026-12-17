@@ -28,6 +28,8 @@ export type Lane = {
   readonly tab?: string;
   /** The Doriterm machine the lane's terminal runs on; absent for a lane on this host. */
   readonly machine?: string;
+  /** The Doriterm machine name the lane runs on, this host's `leadMachine` for a local lane; absent on older records. */
+  readonly device?: string;
   readonly session?: string;
   readonly sessionVia?: string;
   readonly brief: string;
