@@ -23,4 +23,6 @@ Task = {
 steps = [{ at, kind: "milestone"|"question"|"blocker"|"halted"|"done", text, step: {index,total} | null }]
 ```
 
-`state`: a closed lane, a `done` report or a `done`/`verified-done` registry status is `done`; otherwise the last journal event decides: `halted` is `halted`, `blocker` is `blocked`, `question` is `question`, a `stalled` activity is `waiting`, anything else `running`. There is no `scheduled` state: the registry holds no schedule.
+`state`: a closed lane, a `closedAt` record, a `closed`/`verified-done` registry status or a last report of kind `done` is `done`. Otherwise the last report decides: `halted` is `halted`, `blocker` is `blocked`, `question` is `question`; a later activity record never changes those. With no such report (none yet, or the last is a `milestone`), the lane is `waiting` when its last activity record is `stalled` or its registry status is `paused`, else `running`. Events whose `key` is another lane's are ignored. There is no `scheduled` state: the registry holds no schedule.
+
+Report text is free text, so the hub masks well-known token shapes and `token=`/`password=`/`Bearer` values in `summary` and `steps[].text` before serving them. This is a safety net: lanes must still not report secrets.
