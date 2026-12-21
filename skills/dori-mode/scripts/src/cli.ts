@@ -78,9 +78,10 @@ const USAGE = `dori <command> [options]
                                        --attach: a file the question is about (png, jpeg and webp show in the app; at most 10 files, 10 MiB each, 25 MiB in all),
                                        stored with the question, and sent to the Slack thread right after it while a Slack copy is posted (both ask app and ask slack)
                                        post a question with Slack controls, print ASKED <id> <ts> (--wait: then the answer JSON)
-  ask answer <id> --via NAME (--decision approve|deny [--reason TEXT] | --choice LABEL ... | --text TEXT | --cancel)
+  ask answer <id> --via NAME (--decision approve|deny [--reason TEXT] | [--choice LABEL ...] [--other TEXT] | --text TEXT | --cancel)
                                        answer an open question from another surface (e.g. a kiosk), or --cancel: the owner
                                        will not answer; inbound app or slack relays it like a click
+                                       --other: the owner's own words, for a choice (instead of --choice) or multi ask that allows them
   ask cancel <id>                      (the lead) cancel an open question and update any Slack message
   ask repair <id> [--to CHANNEL]       restore Slack controls or settled text; no change for an app-only question
   presence <slack|discord>             keep the account shown as online until stopped
