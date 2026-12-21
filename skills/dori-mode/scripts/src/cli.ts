@@ -149,6 +149,7 @@ const flags = parseArgs({
     via: { type: "string" },
     decision: { type: "string" },
     choice: { type: "string", multiple: true },
+    other: { type: "string" },
     id: { type: "string" },
     wait: { type: "boolean" },
     cancel: { type: "boolean" },

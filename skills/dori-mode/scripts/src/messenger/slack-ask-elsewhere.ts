@@ -12,19 +12,49 @@ export class AskAnswerError extends Error {}
 
 const VIA = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
+/** The hub's cap on the owner's own words (dori-app `MAX_TEXT`), so whatever the hub takes is taken here too. */
+const MAX_OTHER = 8_000;
+
+/** His own words only where the ask allows them, and never echoed: they may hold anything he typed. */
+const otherProblem = (ask: AskRecord, words: string): string | undefined => {
+  if (!ask.allowOther) return `ask ${ask.id} does not take --other`;
+  if (!words.trim()) return "--other is empty";
+  return words.length > MAX_OTHER ? `--other is longer than ${MAX_OTHER} characters` : undefined;
+};
+
 /** Why `answer` cannot answer `ask`: it must be of the ask's kind and use only the ask's own options. */
 const answerProblem = (ask: AskRecord, answer: AskAnswer): string | undefined => {
   if (ask.kind === "approve") return "decision" in answer ? undefined : "an approve ask takes --decision approve|deny";
   if (ask.kind === "text") return "text" in answer && answer.text.trim() ? undefined : "a text ask takes --text";
   if (ask.kind === "choice") {
-    if (!("choice" in answer) || answer.other) return "a choice ask takes one --choice";
+    if (!("choice" in answer)) return "a choice ask takes one --choice";
+    if (answer.other) return otherProblem(ask, answer.choice);
     return ask.options.includes(answer.choice) ? undefined : `--choice must be one of the ask's options`;
   }
-  if (!("choices" in answer) || !answer.choices.length) return "a multi ask takes one or more --choice";
-  if (new Set(answer.choices).size !== answer.choices.length) return "--choice values must differ";
-  return answer.choices.every((c) => ask.options.includes(c))
-    ? undefined
-    : "every --choice must be one of the ask's options";
+  if (!("choices" in answer) || (!answer.choices.length && !answer.other))
+    return "a multi ask takes one or more --choice";
+  const picked = answer.other ? answer.choices.slice(0, -1) : answer.choices;
+  if (new Set(picked).size !== picked.length) return "--choice values must differ";
+  if (!picked.every((c) => ask.options.includes(c))) return "every --choice must be one of the ask's options";
+  return answer.other ? otherProblem(ask, answer.choices.at(-1) ?? "") : undefined;
+};
+
+/**
+ * The answer as the hub stores it (dori-app #180): options in the ask's order, his own words trimmed and last with
+ * `other: true`; words that name an option are that option.
+ */
+const settledAnswer = (ask: AskRecord, answer: AskAnswer): AskAnswer => {
+  if ("choices" in answer) {
+    const words = answer.other ? answer.choices.at(-1)?.trim() : undefined;
+    const picked = answer.other ? answer.choices.slice(0, -1) : answer.choices;
+    const choices = ask.options.filter((o) => picked.includes(o) || o === words);
+    return words === undefined || ask.options.includes(words)
+      ? { choices }
+      : { choices: [...choices, words], other: true };
+  }
+  if (!("choice" in answer) || !answer.other) return answer;
+  const words = answer.choice.trim();
+  return ask.options.includes(words) ? { choice: words } : { choice: words, other: true };
 };
 
 /**
@@ -50,8 +80,7 @@ export const answerElsewhere = (
   else {
     const problem = answerProblem(ask, answer);
     if (problem) throw new AskAnswerError(problem);
-    const ordered = "choices" in answer ? { choices: ask.options.filter((o) => answer.choices.includes(o)) } : answer;
-    outcome = { answer: ordered, user: via, via, at: iso(clock) };
+    outcome = { answer: settledAnswer(ask, answer), user: via, via, at: iso(clock) };
   }
   // Marked first: a crash after the settle still leaves it for the relay; a click that settles first is skipped there.
   store.markVia(id, via);

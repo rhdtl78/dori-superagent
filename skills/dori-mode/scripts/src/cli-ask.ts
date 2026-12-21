@@ -148,14 +148,16 @@ const cancel: Command = async ({ positionals, config }) => {
 };
 
 /** Answers, or with --cancel declines, an open ask from another surface. */
-const answer: Command = async ({ positionals, strings, need, values, config }) => {
+const answer: Command = async ({ positionals, strings, need, opt, values, config }) => {
   const id = positionals[1] ?? die("ask answer needs the ask id");
   const store = new AskStore(config.stateDir);
   const kind = store.read(id)?.kind;
   const choices = strings("choice");
+  const other = opt("other");
   const cancelling = values["cancel"] === true;
-  if (cancelling && ["decision", "reason", "choice", "text"].some((f) => values[f] !== undefined))
+  if (cancelling && ["decision", "reason", "choice", "text", "other"].some((f) => values[f] !== undefined))
     die("--cancel takes no answer");
+  if (other !== undefined && (kind === "approve" || kind === "text")) die("--other answers a choice or multi ask only");
   const given = cancelling
     ? ("cancel" as const)
     : kind === "approve"
@@ -163,8 +165,14 @@ const answer: Command = async ({ positionals, strings, need, values, config }) =
       : kind === "text"
         ? { text: need("text") }
         : kind === "choice"
-          ? { choice: choices.length === 1 ? (choices[0] as string) : die("a choice ask takes exactly one --choice") }
-          : { choices };
+          ? other === undefined
+            ? { choice: choices.length === 1 ? (choices[0] as string) : die("a choice ask takes exactly one --choice") }
+            : choices.length
+              ? die("a choice ask takes --choice or --other, not both")
+              : { choice: other, other: true as const }
+          : other === undefined
+            ? { choices }
+            : { choices: [...choices, other], other: true as const };
   if (given !== "cancel" && "decision" in given && given.decision !== "approve" && given.decision !== "deny")
     die("--decision must be approve or deny");
   try {

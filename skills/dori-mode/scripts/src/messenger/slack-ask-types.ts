@@ -28,9 +28,13 @@ export type AskRecord = AskSpec & {
   readonly posted?: AskPlace;
 };
 
+/**
+ * `other: true` marks the owner's own words (Slack's "Send other", `dori ask answer --other`, the hub's `other`): they are
+ * the `choice`, or the last of `choices` after the options he picked, never an option of the ask.
+ */
 export type AskAnswer =
   | { readonly choice: string; readonly other?: true }
-  | { readonly choices: readonly string[] }
+  | { readonly choices: readonly string[]; readonly other?: true }
   | { readonly text: string }
   | { readonly decision: "approve" | "deny"; readonly reason: string };
 /**
