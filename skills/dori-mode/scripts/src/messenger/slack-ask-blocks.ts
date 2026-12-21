@@ -154,7 +154,11 @@ const MAX_SHOWN = 2_900;
 
 export const answerSummary = (answer: AskAnswer): string => {
   if ("choice" in answer) return answer.other ? `Other: ${answer.choice}` : answer.choice;
-  if ("choices" in answer) return answer.choices.join(", ");
+  if ("choices" in answer) {
+    const words = answer.other ? answer.choices.at(-1) : undefined;
+    const picked = words === undefined ? answer.choices : answer.choices.slice(0, -1);
+    return [...picked, ...(words === undefined ? [] : [`Other: ${words}`])].join(", ");
+  }
   if ("text" in answer) return answer.text;
   const verdict = answer.decision === "approve" ? "Approved" : "Denied";
   return answer.reason ? `${verdict}: ${answer.reason}` : verdict;
