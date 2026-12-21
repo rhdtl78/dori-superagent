@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
-import type { AskRecord } from "../src/messenger/slack-ask-types.ts";
+import type { AskAnswer, AskRecord } from "../src/messenger/slack-ask-types.ts";
 import { AskStore } from "../src/messenger/slack-ask.ts";
 import { AskAnswerError, answerElsewhere, relayAnswersElsewhere } from "../src/messenger/slack-ask-elsewhere.ts";
 import { fakeClock, withState } from "./fakes.ts";
@@ -141,6 +141,64 @@ test("a Slack click's outcome is never read by the relay, and a click that wins 
   expect(store.unrelayed()).toEqual([]);
   expect(lines).toEqual([]);
   expect(calls).toEqual([]);
+});
+
+// #52: the owner's own words settle an ask that allows them as the hub stores them (dori-app #180), and are relayed so.
+test("his own words are flagged other and last, options in their order; words naming an option are that option", async () => {
+  const store = new AskStore(state.dir);
+  for (const id of ["c1", "c2"]) store.reserve(ask({ id, kind: "choice", options: ["main", "dev"], allowOther: true }));
+  for (const id of ["m1", "m2", "m3", "m4"]) store.reserve(ask({ id, allowOther: true }));
+  const settled = (id: string, given: AskAnswer) => {
+    const outcome = answerElsewhere(store, id, given, "app-qa", fakeClock(AT));
+    return "answer" in outcome ? outcome.answer : outcome;
+  };
+  expect(settled("c1", { choice: " hotfix ", other: true })).toEqual({ choice: "hotfix", other: true });
+  expect(settled("c2", { choice: "dev", other: true })).toEqual({ choice: "dev" });
+  expect(settled("m1", { choices: ["H3", "H1", "H4, too"], other: true })).toEqual({
+    choices: ["H1", "H3", "H4, too"],
+    other: true,
+  });
+  expect(settled("m2", { choices: ["H3", "H1"], other: true })).toEqual({ choices: ["H1", "H3"] });
+  expect(settled("m3", { choices: ["H2", "H2"], other: true })).toEqual({ choices: ["H2"] });
+  expect(settled("m4", { choices: ["x".repeat(8000)], other: true })).toEqual({
+    choices: ["x".repeat(8000)],
+    other: true,
+  });
+  const { lines, relay } = relayer(store);
+  await relay();
+  expect(lines).toContain(
+    'INBOUND_ANSWER m1 multi {"choices":["H1","H3","H4, too"],"other":true,"via":"app-qa"} D1 500.1',
+  );
+  expect(lines).toContain('INBOUND_ANSWER c1 choice {"choice":"hotfix","other":true,"via":"app-qa"} D1 500.1');
+});
+
+test("other is refused where the ask does not allow it, empty, too long or beside a wrong option, never echoing it", () => {
+  const store = new AskStore(state.dir);
+  store.reserve(ask({ id: "c1", kind: "choice", options: ["main", "dev"] }));
+  store.reserve(ask({ id: "m1", allowOther: true }));
+  store.reserve(ask({ id: "m2" }));
+  const problem = (id: string, given: AskAnswer) => {
+    try {
+      answerElsewhere(store, id, given, "app-qa", fakeClock(AT));
+    } catch (e) {
+      return e instanceof AskAnswerError ? e.message : `not an AskAnswerError: ${e}`;
+    }
+    return "settled";
+  };
+  const secret = "xoxb-not-for-logs";
+  expect(problem("c1", { choice: secret, other: true })).toBe("ask c1 does not take --other");
+  expect(problem("c1", { choice: "main", other: true })).toBe("ask c1 does not take --other");
+  expect(problem("m2", { choices: ["H1", secret], other: true })).toBe("ask m2 does not take --other");
+  expect(problem("m1", { choices: ["  "], other: true })).toBe("--other is empty");
+  expect(problem("m1", { choices: [], other: true })).toBe("--other is empty");
+  expect(problem("m1", { choices: [`${secret}${"x".repeat(8000)}`], other: true })).toBe(
+    "--other is longer than 8000 characters",
+  );
+  expect(problem("m1", { choices: ["H1", "H1", secret], other: true })).toBe("--choice values must differ");
+  expect(problem("m1", { choices: ["H4", secret], other: true })).toBe(
+    "every --choice must be one of the ask's options",
+  );
+  expect(["c1", "m1", "m2"].map((id) => store.outcome(id))).toEqual([undefined, undefined, undefined]);
 });
 
 // #19: the lead's cancel winning against the owner's cancel from a surface leaves the lead nothing to hear.
