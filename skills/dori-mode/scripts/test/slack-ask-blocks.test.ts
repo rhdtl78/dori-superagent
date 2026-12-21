@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 
-import { askMessage, askProblem, parseAskActionId, settledMessage } from "../src/messenger/slack-ask-blocks.ts";
+import {
+  answerSummary,
+  askMessage,
+  askProblem,
+  parseAskActionId,
+  settledMessage,
+} from "../src/messenger/slack-ask-blocks.ts";
 import type { AskSpec } from "../src/messenger/slack-ask-types.ts";
 
 // #8: each question kind the omo TUI asks becomes Slack controls whose ids carry the ask id.
@@ -99,6 +105,24 @@ test("a question Slack cannot show, or one whose options do not fit its kind, is
     spec({ kind: "approve", options: [], allowOther: true }),
   ])
     expect(askProblem(bad)).toBeString();
+});
+
+// #52: the owner's own words read as his, never as one more option he picked.
+test("the owner's own words show as Other after the options he picked, in the answered message too", () => {
+  expect(answerSummary({ choice: "hotfix", other: true })).toBe("Other: hotfix");
+  expect(answerSummary({ choices: ["H1", "H3", "H4, too"], other: true })).toBe("H1, H3, Other: H4, too");
+  expect(answerSummary({ choices: ["none of them"], other: true })).toBe("Other: none of them");
+  expect(answerSummary({ choices: ["H1", "H3"] })).toBe("H1, H3");
+  const multi = spec({ kind: "multi", question: "Which fixes?", options: ["H1", "H2", "H3"] });
+  const at = "2026-12-21T10:00:00.000Z";
+  const msg = settledMessage(multi, {
+    answer: { choices: ["H1", "<!here>"], other: true },
+    user: "app-qa",
+    via: "app-qa",
+    at,
+  });
+  expect(msg.text).toBe("Which fixes? (answered: H1, Other: <!here>)");
+  expect((msg.blocks as Block[])[1]).toMatchObject({ text: { text: "*Answered:* H1, Other: &lt;!here&gt;" } });
 });
 
 test("only a dori_ask action id with a safe ask id maps back to an ask", () => {
